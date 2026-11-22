@@ -1,3 +1,4 @@
+import FacebookCore
 import Flutter
 import UIKit
 import UserNotifications
@@ -9,6 +10,11 @@ import UserNotifications
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     UNUserNotificationCenter.current().delegate = self
+    // Meta's SDK, for one thing only: telling Meta that an install came from one of its ads, so an
+    // App promotion campaign can run (iOS 14+ campaigns refuse an app without it). Info.plist turns
+    // off the advertising ID, screen metadata and "product improvement" sampling; no login, no
+    // tracking prompt. The client token comes from ios/Flutter/Meta.xcconfig, which is not in git.
+    ApplicationDelegate.shared.application(application, didFinishLaunchingWithOptions: launchOptions)
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 

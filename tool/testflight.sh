@@ -23,6 +23,13 @@ if [ -n "$(git status --porcelain)" ]; then
   exit 1
 fi
 
+# Meta's SDK needs the client token (developers.facebook.com -> Mull -> App settings -> Advanced ->
+# Security). It lives in ios/Flutter/Meta.xcconfig, which is not in git.
+if ! grep -qs '^FACEBOOK_CLIENT_TOKEN *= *[0-9a-f]\{16,\}' ios/Flutter/Meta.xcconfig; then
+  echo "Missing ios/Flutter/Meta.xcconfig with FACEBOOK_CLIENT_TOKEN = <client token>. Without it Meta's SDK can't report installs."
+  exit 1
+fi
+
 # The typefaces are not in git (see tool/fetch-fonts.sh).
 [ -f assets/fonts/Ranade-Regular.otf ] || ./tool/fetch-fonts.sh
 

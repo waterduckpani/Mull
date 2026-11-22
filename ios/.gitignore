@@ -19,6 +19,8 @@ Flutter/App.framework
 Flutter/Flutter.framework
 Flutter/Flutter.podspec
 Flutter/Generated.xcconfig
+# Meta SDK client token (FACEBOOK_CLIENT_TOKEN = ...). Created by hand, never committed.
+Flutter/Meta.xcconfig
 Flutter/ephemeral/
 Flutter/app.flx
 Flutter/app.zip
