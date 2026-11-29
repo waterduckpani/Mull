@@ -226,6 +226,7 @@ class Expense {
     this.note,
     this.receipt,
     this.receiptRequestedBy,
+    this.gameId,
     DateTime? date,
     DateTime? createdAt,
   }) : id = id ?? newId(),
@@ -277,6 +278,17 @@ class Expense {
 
   bool get receiptRequested => receipt == null && receiptRequestedBy != null;
 
+  /// The poker game this result came from, in a poker group.
+  ///
+  /// A finished game is written into the ledger as ordinary expenses — one per
+  /// winner, paid by them, shared by the people who pay them — so every balance,
+  /// reminder and net-off reads it with no new code. This marks the rows that
+  /// belong to a game: they are edited by reopening it, never directly, and a
+  /// poker loss is not spending.
+  String? gameId;
+
+  bool get isGameResult => gameId != null;
+
   DateTime date;
 
   bool get isRecurring => recurringId != null;
@@ -292,6 +304,7 @@ class Expense {
     'note': note,
     'receipt': receipt,
     'receiptRequestedBy': receiptRequestedBy,
+    'gameId': gameId,
     'date': date.toIso8601String(),
     'createdAt': createdAt.toIso8601String(),
   };
@@ -304,6 +317,8 @@ class Expense {
     // the print it was acked with. Otherwise updating the app would make every
     // row dirty and every phone re-push its whole ledger over everyone else's.
     if (receipt != null || receiptRequestedBy != null) ...[receipt, receiptRequestedBy],
+    // Same rule: only when set.
+    if (gameId != null) gameId,
   ].toString();
 
   factory Expense.fromJson(Map<String, dynamic> j) => Expense(
@@ -317,6 +332,7 @@ class Expense {
     note: j['note'] as String?,
     receipt: j['receipt'] as String?,
     receiptRequestedBy: j['receiptRequestedBy'] as String?,
+    gameId: j['gameId'] as String?,
     date: _date(j['date']),
     createdAt: _date(j['createdAt']),
   );
@@ -585,6 +601,215 @@ class Settlement {
   );
 }
 
+/// The chip colours a group can name, in the order the picker offers them.
+///
+/// Fixed keys rather than any colour: they are the labels on real chips, and a
+/// short list means every phone draws the same dot for the same word.
+const kChipColours = ['white', 'red', 'blue', 'green', 'black', 'yellow', 'purple', 'orange'];
+
+/// One colour of chip and what it is worth, in chips.
+class ChipColour {
+  const ChipColour(this.colour, this.value);
+
+  final String colour;
+  final int value;
+
+  Map<String, dynamic> toJson() => {'colour': colour, 'value': value};
+
+  factory ChipColour.fromJson(Map<String, dynamic> j) =>
+      ChipColour(j['colour'] as String, (j['value'] as num).toInt());
+
+  @override
+  String toString() => '$colour:$value';
+}
+
+List<ChipColour> _chips(Object? v) =>
+    [for (final c in (v as List? ?? const [])) ChipColour.fromJson((c as Map).cast())];
+
+/// What makes a group a poker group: what a buy-in costs and buys, and the
+/// chips, if anyone has named them. The defaults work with no setup.
+class PokerSettings {
+  PokerSettings({this.buyIn = 500, this.chipsPerBuyIn = 500, List<ChipColour>? chips})
+    : chips = chips ?? [];
+
+  /// Rupees.
+  int buyIn;
+  int chipsPerBuyIn;
+  List<ChipColour> chips;
+
+  String get print => [buyIn, chipsPerBuyIn, chips].toString();
+
+  Map<String, dynamic> toJson() => {
+    'buyIn': buyIn,
+    'chipsPerBuyIn': chipsPerBuyIn,
+    'chips': [for (final c in chips) c.toJson()],
+  };
+
+  factory PokerSettings.fromJson(Map<String, dynamic> j) => PokerSettings(
+    buyIn: (j['buyIn'] as num?)?.toInt() ?? 500,
+    chipsPerBuyIn: (j['chipsPerBuyIn'] as num?)?.toInt() ?? 500,
+    chips: _chips(j['chips']),
+  );
+}
+
+/// One night's play in a poker group. Live until [endedAt] is set.
+///
+/// The rate and the chips are copied in when it starts, so changing the
+/// group's settings next week never rewrites what this game was played at.
+class PokerGame {
+  PokerGame({
+    String? id,
+    required this.name,
+    required this.startedAt,
+    this.endedAt,
+    required this.buyIn,
+    required this.chipsPerBuyIn,
+    this.chipSet = const [],
+    this.gapSplit = 0,
+    required this.startedBy,
+  }) : id = id ?? newId();
+
+  final String id;
+  String name;
+  final DateTime startedAt;
+  DateTime? endedAt;
+  final int buyIn;
+  final int chipsPerBuyIn;
+  final List<ChipColour> chipSet;
+
+  /// Chips spread equally across the players when the count did not match
+  /// what was bought, and they chose to split the difference. Missing chips
+  /// are negative. Zero when the count added up.
+  int gapSplit;
+
+  /// The seat that started it.
+  final String startedBy;
+
+  bool get live => endedAt == null;
+
+  String get syncPrint =>
+      [name, startedAt.toUtc().toIso8601String(), endedAt != null, buyIn, chipsPerBuyIn, chipSet, gapSplit, startedBy]
+          .toString();
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'startedAt': startedAt.toIso8601String(),
+    'endedAt': endedAt?.toIso8601String(),
+    'buyIn': buyIn,
+    'chipsPerBuyIn': chipsPerBuyIn,
+    'chipSet': [for (final c in chipSet) c.toJson()],
+    'gapSplit': gapSplit,
+    'startedBy': startedBy,
+  };
+
+  factory PokerGame.fromJson(Map<String, dynamic> j) => PokerGame(
+    id: j['id'] as String,
+    name: j['name'] as String,
+    startedAt: _date(j['startedAt'])!,
+    endedAt: _date(j['endedAt']),
+    buyIn: (j['buyIn'] as num).toInt(),
+    chipsPerBuyIn: (j['chipsPerBuyIn'] as num).toInt(),
+    chipSet: _chips(j['chipSet']),
+    gapSplit: (j['gapSplit'] as num?)?.toInt() ?? 0,
+    startedBy: j['startedBy'] as String,
+  );
+}
+
+/// Money one player put in for chips. A rebuy is just another one.
+///
+/// Each its own row, so two phones logging at the same moment never collide.
+class PokerBuyIn {
+  PokerBuyIn({
+    String? id,
+    required this.gameId,
+    required this.memberId,
+    required this.amount,
+    DateTime? at,
+    required this.loggedBy,
+  }) : id = id ?? newId(),
+       at = at ?? DateTime.now();
+
+  final String id;
+  final String gameId;
+  final String memberId;
+
+  /// Rupees.
+  int amount;
+  final DateTime at;
+  final String loggedBy;
+
+  String get syncPrint => [gameId, memberId, amount].toString();
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'gameId': gameId,
+    'memberId': memberId,
+    'amount': amount,
+    'at': at.toIso8601String(),
+    'loggedBy': loggedBy,
+  };
+
+  factory PokerBuyIn.fromJson(Map<String, dynamic> j) => PokerBuyIn(
+    id: j['id'] as String,
+    gameId: j['gameId'] as String,
+    memberId: j['memberId'] as String,
+    amount: (j['amount'] as num).toInt(),
+    at: _date(j['at']),
+    loggedBy: j['loggedBy'] as String,
+  );
+}
+
+/// The chips one player had when they stopped, as counted.
+///
+/// Its id comes from the game and the seat, so two phones counting the same
+/// stack write the same row and the later count wins, instead of the player
+/// ending up with two.
+class PokerCashOut {
+  PokerCashOut({
+    required this.gameId,
+    required this.memberId,
+    required this.chips,
+    this.breakdown,
+    DateTime? at,
+    required this.loggedBy,
+  }) : id = idFor(gameId, memberId),
+       at = at ?? DateTime.now();
+
+  static String idFor(String gameId, String memberId) => stableId('$gameId|$memberId');
+
+  final String id;
+  final String gameId;
+  final String memberId;
+  int chips;
+
+  /// Colour → how many, when it was counted by colour.
+  Map<String, int>? breakdown;
+  DateTime at;
+  String loggedBy;
+
+  String get syncPrint =>
+      [gameId, memberId, chips, if (breakdown != null) _sorted(breakdown!)].toString();
+
+  Map<String, dynamic> toJson() => {
+    'gameId': gameId,
+    'memberId': memberId,
+    'chips': chips,
+    'breakdown': breakdown,
+    'at': at.toIso8601String(),
+    'loggedBy': loggedBy,
+  };
+
+  factory PokerCashOut.fromJson(Map<String, dynamic> j) => PokerCashOut(
+    gameId: j['gameId'] as String,
+    memberId: j['memberId'] as String,
+    chips: (j['chips'] as num).toInt(),
+    breakdown: (j['breakdown'] as Map?)?.map((k, v) => MapEntry(k as String, (v as num).toInt())),
+    at: _date(j['at']),
+    loggedBy: j['loggedBy'] as String,
+  );
+}
+
 /// A row this phone has deleted that the server may not know about yet.
 ///
 /// Mull pushes a whole group at a time and the push is an upsert, which can
@@ -595,7 +820,7 @@ class Settlement {
 /// A tombstone is the other half of that sentence. It is kept in the file, so
 /// a delete made on a plane still reaches the server when the signal comes
 /// back, and it is dropped once the server has acted on it.
-enum TombstoneKind { expense, settlement, recurring, member }
+enum TombstoneKind { expense, settlement, recurring, member, pokerGame, pokerBuyIn, pokerCashOut }
 
 class Tombstone {
   const Tombstone({required this.id, required this.kind});
@@ -635,7 +860,14 @@ class Group {
     DateTime? createdAt,
     this.syncedAt,
     this.serverRev,
+    this.poker,
+    List<PokerGame>? games,
+    List<PokerBuyIn>? buyIns,
+    List<PokerCashOut>? cashOuts,
   }) : id = id ?? newId(),
+       games = games ?? [],
+       buyIns = buyIns ?? [],
+       cashOuts = cashOuts ?? [],
        members = members ?? [],
        expenses = expenses ?? [],
        settlements = settlements ?? [],
@@ -660,6 +892,22 @@ class Group {
   final List<Expense> expenses;
   final List<Settlement> settlements;
   final List<Recurring> recurring;
+
+  /// Set only on a poker group, which is one from the day it is made.
+  PokerSettings? poker;
+
+  bool get isPoker => poker != null;
+
+  /// A poker group's games, the buy-ins logged in them and the stacks counted
+  /// at the end. Empty everywhere else.
+  final List<PokerGame> games;
+  final List<PokerBuyIn> buyIns;
+  final List<PokerCashOut> cashOuts;
+
+  PokerGame? gameById(String id) => games.where((g) => g.id == id).firstOrNull;
+  List<PokerBuyIn> buyInsFor(String gameId) => buyIns.where((b) => b.gameId == gameId).toList();
+  List<PokerCashOut> cashOutsFor(String gameId) => cashOuts.where((c) => c.gameId == gameId).toList();
+  List<Expense> expensesFor(String gameId) => expenses.where((e) => e.gameId == gameId).toList();
 
   /// Deletions this phone has made that the server may not have been told
   /// about. Emptied by the sync once it has passed them on.
@@ -705,9 +953,14 @@ class Group {
     for (final e in expenses) 'e:${e.id}': e.syncPrint,
     for (final r in recurring) 'r:${r.id}': r.syncPrint,
     for (final s in settlements) 's:${s.id}': s.syncPrint,
+    for (final g in games) 'pg:${g.id}': g.syncPrint,
+    for (final b in buyIns) 'pb:${b.id}': b.syncPrint,
+    for (final c in cashOuts) 'pc:${c.id}': c.syncPrint,
   };
 
-  String get groupPrint => [name, icon].toString();
+  // The poker settings only when set, so every other group keeps the print it
+  // was acked with.
+  String get groupPrint => [name, icon, if (poker != null) poker!.print].toString();
 
   /// Changed on this phone and not yet on the server.
   bool isDirty(String key, String print) => acked[key] != print;
@@ -724,11 +977,15 @@ class Group {
       members.any((m) => acked['m:${m.id}'] != m.syncPrint) ||
       expenses.any((e) => acked['e:${e.id}'] != e.syncPrint) ||
       recurring.any((r) => acked['r:${r.id}'] != r.syncPrint) ||
-      settlements.any((s) => acked['s:${s.id}'] != s.syncPrint);
+      settlements.any((s) => acked['s:${s.id}'] != s.syncPrint) ||
+      games.any((g) => acked['pg:${g.id}'] != g.syncPrint) ||
+      buyIns.any((b) => acked['pb:${b.id}'] != b.syncPrint) ||
+      cashOuts.any((c) => acked['pc:${c.id}'] != c.syncPrint);
 
   bool get isDirect => kind == GroupKind.direct;
 
-  int get total => expenses.fold(0, (s, e) => s + e.amount);
+  /// What was spent. A poker result moves money but nobody bought anything.
+  int get total => expenses.where((e) => !e.isGameResult).fold(0, (s, e) => s + e.amount);
 
   Member? memberById(String id) => members.where((m) => m.id == id).firstOrNull;
   Member? get you => members.where((m) => m.isYou).firstOrNull;
@@ -918,6 +1175,10 @@ class Group {
     'createdAt': createdAt.toIso8601String(),
     'syncedAt': syncedAt?.toIso8601String(),
     'serverRev': serverRev,
+    if (poker != null) 'poker': poker!.toJson(),
+    if (games.isNotEmpty) 'games': games.map((g) => g.toJson()).toList(),
+    if (buyIns.isNotEmpty) 'buyIns': buyIns.map((b) => b.toJson()).toList(),
+    if (cashOuts.isNotEmpty) 'cashOuts': cashOuts.map((c) => c.toJson()).toList(),
   };
 
   factory Group.fromJson(Map<String, dynamic> j) => Group(
@@ -934,6 +1195,10 @@ class Group {
     createdAt: _date(j['createdAt']),
     syncedAt: _date(j['syncedAt']),
     serverRev: (j['serverRev'] as num?)?.toInt(),
+    poker: j['poker'] == null ? null : PokerSettings.fromJson((j['poker'] as Map).cast()),
+    games: (j['games'] as List? ?? []).map((g) => PokerGame.fromJson((g as Map).cast())).toList(),
+    buyIns: (j['buyIns'] as List? ?? []).map((b) => PokerBuyIn.fromJson((b as Map).cast())).toList(),
+    cashOuts: (j['cashOuts'] as List? ?? []).map((c) => PokerCashOut.fromJson((c as Map).cast())).toList(),
   );
 }
 
