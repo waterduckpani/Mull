@@ -32,8 +32,15 @@ void main() {
         w.decoration is BoxDecoration &&
         (w.decoration as BoxDecoration).borderRadius == BorderRadius.circular(24);
     for (final tab in GroupTab.values) {
+      // Games is only ever on a poker group's bar.
+      final tabs = GroupTab.ordinary.contains(tab) ? GroupTab.ordinary : GroupTab.poker;
       await t.pumpWidget(
-        app(Align(alignment: Alignment.bottomCenter, child: GroupBar(current: tab, onSelect: (_) {}, onAdd: () {}))),
+        app(
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: GroupBar(current: tab, tabs: tabs, onSelect: (_) {}, onAdd: () {}),
+          ),
+        ),
       );
       await t.pumpAndSettle();
       final icon = t.getCenter(find.byWidgetPredicate((w) => w is MullIcon && w.glyph == tab.glyph && w.filled));

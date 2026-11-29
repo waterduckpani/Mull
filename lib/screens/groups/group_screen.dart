@@ -5,6 +5,9 @@ import '../../data/store.dart';
 import '../../ui/page.dart';
 import '../../ui/sheet.dart';
 import '../../ui/tokens.dart';
+import '../poker/buy_in_sheet.dart';
+import '../poker/games_tab.dart';
+import '../poker/start_game_sheet.dart';
 import 'group_bar.dart';
 import 'group_sheets.dart';
 import 'ledger_screen.dart';
@@ -64,6 +67,9 @@ class _GroupScreenState extends State<GroupScreen> {
     // The device's own platform, not the theme's: the theme is iOS everywhere.
     final android = defaultTargetPlatform == TargetPlatform.android;
 
+    final tabs = tabsFor(group);
+    final live = group.games.where((g) => g.live).toList();
+
     return PopScope(
       canPop: _tab == GroupTab.overview || !android,
       onPopInvokedWithResult: (didPop, _) {
@@ -72,13 +78,17 @@ class _GroupScreenState extends State<GroupScreen> {
       child: Stack(
         children: [
           IndexedStack(
-            index: _tab.index,
+            index: tabs.contains(_tab) ? tabs.indexOf(_tab) : 0,
             sizing: StackFit.expand,
             children: [
-              OverviewTab(groupId: group.id, onSelectTab: _select, bottomInset: GroupBar.height),
-              LedgerScreen(groupId: group.id, bottomInset: GroupBar.height),
-              RecurringScreen(groupId: group.id, bottomInset: GroupBar.height),
-              GroupMembersScreen(groupId: group.id, bottomInset: GroupBar.height),
+              for (final tab in tabs)
+                switch (tab) {
+                  GroupTab.overview => OverviewTab(groupId: group.id, onSelectTab: _select, bottomInset: GroupBar.height),
+                  GroupTab.ledger => LedgerScreen(groupId: group.id, bottomInset: GroupBar.height),
+                  GroupTab.recurring => RecurringScreen(groupId: group.id, bottomInset: GroupBar.height),
+                  GroupTab.games => GamesTab(groupId: group.id, bottomInset: GroupBar.height),
+                  GroupTab.people => GroupMembersScreen(groupId: group.id, bottomInset: GroupBar.height),
+                },
             ],
           ),
           // What scrolls under the bar fades into the page rather than
@@ -107,9 +117,16 @@ class _GroupScreenState extends State<GroupScreen> {
             bottom: barBottom,
             child: GroupBar(
               current: _tab,
+              tabs: tabs,
               onSelect: _select,
               addEnabled: group.seated.length >= 2,
-              onAdd: () => showAddExpense(context, group),
+              // In a poker group the + is the table's: a buy-in while a game
+              // is on, a new game when none is.
+              onAdd: () => switch ((group.isPoker, live)) {
+                (true, [final game, ...]) => showBuyIn(context, group, game),
+                (true, []) => showStartGame(context, group),
+                _ => showAddExpense(context, group),
+              },
             ),
           ),
         ],

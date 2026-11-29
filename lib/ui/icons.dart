@@ -20,6 +20,7 @@ enum MullGlyph {
   grid,
   invite,
   addPerson,
+  chips,
 }
 
 /// The design's hand-drawn 24×24 stroke icons, painted directly (no SVG dependency).
@@ -316,6 +317,24 @@ class _GlyphPainter extends CustomPainter {
             ..lineTo(17, 15.5),
           stroke,
         );
+      case MullGlyph.chips:
+        // A poker chip from above: the rim, the inlay, and the four edge
+        // marks every real chip has.
+        const centre = Offset(12, 12);
+        const ticks = [Offset(0, -1), Offset(1, 0), Offset(0, 1), Offset(-1, 0)];
+        void marks(Paint paint) {
+          canvas.drawCircle(centre, 4, paint..style = PaintingStyle.stroke);
+          for (final d in ticks) {
+            canvas.drawLine(centre + d * 6, centre + d * 8.2, paint);
+          }
+        }
+
+        if (filled) {
+          cutOut(() => canvas.drawCircle(centre, 8.2 + stroke.strokeWidth / 2, fill), marks);
+        } else {
+          canvas.drawCircle(centre, 8.2, stroke);
+          marks(stroke);
+        }
     }
   }
 

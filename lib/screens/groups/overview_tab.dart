@@ -8,6 +8,7 @@ import '../../ui/icons.dart';
 import '../../ui/page.dart';
 import '../../ui/tokens.dart';
 import '../../ui/widgets.dart';
+import '../poker/live_game_card.dart';
 import 'group_bar.dart';
 import 'group_sheets.dart';
 import 'icon_picker.dart';
@@ -129,6 +130,18 @@ class OverviewTab extends StatelessWidget {
           ),
         ),
 
+        // A poker group leads with the table: the game going on, or the
+        // button to start one.
+        if (group.isPoker && !alone)
+          Stacked(
+            padding: const EdgeInsets.fromLTRB(Gutter.card, 30, Gutter.card, 0),
+            children: [
+              for (final game in group.games.where((g) => g.live))
+                LiveGameCard(key: ValueKey(game.id), group: group, game: game),
+              if (!group.games.any((g) => g.live)) StartGameCard(group: group),
+            ],
+          ),
+
         if (alone)
           Surface(
             lift: Lift.focal,
@@ -154,6 +167,8 @@ class OverviewTab extends StatelessWidget {
               ],
             ),
           )
+        else if (nothingYet && group.isPoker)
+          const SizedBox.shrink()
         else if (nothingYet) ...[
           const PageStatement(
             'Nothing spent yet.',
@@ -229,7 +244,7 @@ class OverviewTab extends StatelessWidget {
               },
           ],
 
-          if (group.expenses.isNotEmpty)
+          if (group.expenses.isNotEmpty && !group.isPoker)
             Footnote(
               '${inr(group.total)} spent between ${group.members.length} people',
               padding: const EdgeInsets.fromLTRB(Gutter.text, 22, Gutter.text, 0),
@@ -238,7 +253,7 @@ class OverviewTab extends StatelessWidget {
       ],
     );
 
-    if (alone || !nothingYet) return page;
+    if (alone || !nothingYet || group.isPoker) return page;
 
     // The one thing left to do is the +, so the screen points at it.
     return Stack(

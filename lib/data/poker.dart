@@ -159,7 +159,60 @@ List<Transfer> pairUp(Map<String, int> net, {required List<String> seatOrder}) {
   return payments;
 }
 
-const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+/// What each player came out of a finished game with, read back off the
+/// ledger rows it wrote: a winner paid, the people who pay them had shares.
+/// Someone who broke even wrote nothing and is not in it.
+Map<String, int> gameResult(Group group, String gameId) {
+  final net = <String, int>{};
+  for (final e in group.expenses) {
+    if (e.gameId != gameId) continue;
+    net.update(e.payerId, (v) => v + e.amount, ifAbsent: () => e.amount);
+    e.shares.forEach((id, share) => net.update(id, (v) => v - share, ifAbsent: () => -share));
+  }
+  return net;
+}
+
+/// One line of a poker group's all-time table.
+class PokerRecord {
+  const PokerRecord({required this.seat, required this.net, required this.games});
+
+  final String seat;
+
+  /// Rupees up (positive) or down across every finished game.
+  final int net;
+
+  /// Finished games they bought in to.
+  final int games;
+}
+
+/// Everyone who has played a finished game here, best first.
+List<PokerRecord> allTime(Group group) {
+  final net = <String, int>{};
+  final played = <String, int>{};
+  for (final game in group.games.where((g) => !g.live)) {
+    final seats = {for (final b in group.buyIns) if (b.gameId == game.id) b.memberId};
+    for (final s in seats) {
+      played.update(s, (v) => v + 1, ifAbsent: () => 1);
+      net.putIfAbsent(s, () => 0);
+    }
+    gameResult(group, game.id).forEach((s, v) => net.update(s, (x) => x + v, ifAbsent: () => v));
+  }
+  final rank = _ranker([for (final m in group.members) m.id]);
+  return [
+    for (final s in net.keys) PokerRecord(seat: s, net: net[s]!, games: played[s] ?? 0),
+  ]..sort((a, b) {
+    final n = b.net.compareTo(a.net);
+    return n != 0 ? n : rank(a.seat, b.seat);
+  });
+}
+
+/// "2h 10m", "25m": how long a game has been going.
+String gameLength(Duration d) {
+  final minutes = d.inMinutes < 0 ? 0 : d.inMinutes;
+  return minutes >= 60 ? '${minutes ~/ 60}h ${minutes % 60}m' : '${minutes}m';
+}
+
+const _weekdays =['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /// "Poker · Fri 28 Nov": what a game is called in the ledger and on notices.
