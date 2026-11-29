@@ -371,4 +371,97 @@ void main() {
         reason: 'the morning payment cleared the rent; ordering the chai first hid that');
     expect(settled, isNot(contains(chai.id)), reason: 'the chai came after and is still owed');
   });
+
+  group('a poker game across a pull', () {
+    late Group table;
+    late PokerGame game;
+
+    setUp(() {
+      table = store.addGroup('Poker', ['Dev'], poker: PokerSettings());
+      game = store.startGame(table, players: [for (final m in table.members) m.id]);
+      store.countStack(table, game, table.members.last.id, 300);
+      pushed(store, table);
+    });
+
+    Group now() => store.groupById(table.id)!;
+
+    test('a game screen left open across a pull', () {
+      final heldGame = now().games.single;
+      final heldCount = now().cashOuts.single;
+      final heldBuyIn = now().buyIns.first;
+      final server = serverCopy(now(), edit: (g) => g.cashOuts.single.chips = 450);
+
+      store.replaceGroups([server]);
+
+      expect(identical(now().games.single, heldGame), isTrue);
+      expect(identical(now().buyIns.first, heldBuyIn), isTrue);
+      expect(identical(now().cashOuts.single, heldCount), isTrue, reason: 'the count step holds this object');
+      expect(heldCount.chips, 450, reason: "and sees the other phone's count");
+      expect(now().acked['pc:${heldCount.id}'], heldCount.syncPrint);
+    });
+
+    test('a count typed here and not yet sent survives the pull', () {
+      final server = serverCopy(now(), edit: (g) => g.cashOuts.single.chips = 450);
+      store.countStack(now(), game, now().members.last.id, 500);
+
+      store.replaceGroups([server]);
+
+      expect(now().cashOuts.single.chips, 500);
+    });
+
+    test('buy-ins from two phones both survive a merge', () {
+      final dev = now().members.last.id;
+      final theirs = PokerBuyIn(gameId: game.id, memberId: dev, amount: 500, loggedBy: dev);
+      final server = serverCopy(now(), edit: (g) => g.buyIns.add(theirs));
+      final mine = store.logBuyIn(now(), game, now().you!.id);
+
+      store.replaceGroups([server]);
+
+      expect(now().buyIns.map((b) => b.id), containsAll([theirs.id, mine.id]));
+      expect(now().buyIns, hasLength(4));
+    });
+
+    test('an acked buy-in the server dropped is dropped', () {
+      final gone = now().buyIns.first;
+      final server = serverCopy(now(), edit: (g) => g.buyIns.removeWhere((b) => b.id == gone.id));
+
+      store.replaceGroups([server]);
+
+      expect(now().buyIns.map((b) => b.id), isNot(contains(gone.id)));
+    });
+
+    test('a tombstoned cash-out is not resurrected by a pull', () {
+      final dev = now().members.last.id;
+      final server = serverCopy(now());
+      store.clearCount(now(), game, dev);
+
+      store.replaceGroups([server]);
+
+      expect(now().cashOutsFor(game.id), isEmpty);
+    });
+
+    test('a game finished on another phone ends here too', () {
+      final server = serverCopy(now(), edit: (g) => g.games.single.endedAt = DateTime(2026, 11, 29));
+
+      store.replaceGroups([server]);
+
+      expect(game.live, isFalse);
+    });
+
+    test('a server without poker keeps the poker group as it is', () {
+      final server = serverCopy(now(), edit: (g) {
+        g.poker = null;
+        g.games.clear();
+        g.buyIns.clear();
+        g.cashOuts.clear();
+      });
+
+      store.replaceGroups([server], keepLocalPoker: true);
+
+      expect(now().isPoker, isTrue);
+      expect(now().games.single, same(game));
+      expect(now().buyIns, hasLength(2));
+      expect(now().acked['g'], now().groupPrint, reason: 'or the group row would stay dirty forever');
+    });
+  });
 }

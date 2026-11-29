@@ -137,7 +137,12 @@ class MullStore extends ChangeNotifier {
   /// [present] and not in [incoming] is current here and is kept exactly as it
   /// is. Left out, [incoming] is taken to be everything, which is what a full
   /// pull sends.
-  void replaceGroups(List<Group> incoming, {bool keepLocalSchedules = false, List<String>? present}) {
+  void replaceGroups(
+    List<Group> incoming, {
+    bool keepLocalSchedules = false,
+    bool keepLocalPoker = false,
+    List<String>? present,
+  }) {
     final held = {for (final g in groups) g.id: g};
     final fetched = {for (final g in incoming) g.id: g};
     final order = present ?? [for (final g in incoming) g.id];
@@ -155,7 +160,9 @@ class MullStore extends ChangeNotifier {
       for (final id in order)
         if (!pendingGroupDeletes.contains(id))
           if (fetched[id] case final server?)
-            held[id] == null ? _arrived(server) : _merge(held[id]!, server, keepLocalSchedules: keepLocalSchedules)
+            held[id] == null
+                ? _arrived(server)
+                : _merge(held[id]!, server, keepLocalSchedules: keepLocalSchedules, keepLocalPoker: keepLocalPoker)
           else
             ?held[id],
     ];
@@ -188,7 +195,7 @@ class MullStore extends ChangeNotifier {
   /// phone, while the notice about it went out to everyone else.
   Group _arrived(Group server) => server..acked.addAll(server.printed);
 
-  Group _merge(Group local, Group server, {required bool keepLocalSchedules}) {
+  Group _merge(Group local, Group server, {required bool keepLocalSchedules, bool keepLocalPoker = false}) {
     final before = local.acked;
     // A group synced by a version of Mull that kept no record of what the
     // server had. There is nothing to tell a local edit from a stale copy by,
@@ -262,6 +269,57 @@ class MullStore extends ChangeNotifier {
       's', TombstoneKind.settlement, local.settlements, server.settlements, (s) => s.id, (s) => s.syncPrint,
     );
 
+    // A live game is on screen for hours and its rows change under it all
+    // night, so these never swap objects: a row nobody touched here takes the
+    // server's values into the object already held.
+    List<T> held<T>(
+      String prefix,
+      TombstoneKind kind,
+      List<T> mine,
+      List<T> theirs,
+      String Function(T) idOf,
+      String Function(T) printOf,
+      void Function(T here, T server) take,
+    ) {
+      final localById = {for (final r in mine) idOf(r): r};
+      T adopt(T here, T row) {
+        take(here, row);
+        return here;
+      }
+
+      return [
+        for (final row in rows<T>(prefix, kind, mine, theirs, idOf, printOf))
+          if (localById[idOf(row)] case final here? when !identical(here, row)) adopt(here, row) else row,
+      ];
+    }
+
+    final games = keepLocalPoker
+        ? local.games
+        : held<PokerGame>('pg', TombstoneKind.pokerGame, local.games, server.games, (g) => g.id, (g) => g.syncPrint,
+            (here, theirs) => here
+              ..name = theirs.name
+              ..endedAt = theirs.endedAt
+              ..gapSplit = theirs.gapSplit);
+    final buyIns = keepLocalPoker
+        ? local.buyIns
+        : held<PokerBuyIn>('pb', TombstoneKind.pokerBuyIn, local.buyIns, server.buyIns, (b) => b.id,
+            (b) => b.syncPrint, (here, theirs) => here.amount = theirs.amount);
+    final cashOuts = keepLocalPoker
+        ? local.cashOuts
+        : held<PokerCashOut>('pc', TombstoneKind.pokerCashOut, local.cashOuts, server.cashOuts, (c) => c.id,
+            (c) => c.syncPrint, (here, theirs) => here
+              ..chips = theirs.chips
+              ..breakdown = theirs.breakdown
+              ..at = theirs.at
+              ..loggedBy = theirs.loggedBy);
+    if (keepLocalPoker) {
+      // A server without the poker tables: nothing it says about poker means
+      // anything, so what is here stays, as sent as it was.
+      for (final e in before.entries) {
+        if (e.key.startsWith('pg:') || e.key.startsWith('pb:') || e.key.startsWith('pc:')) acked[e.key] = e.value;
+      }
+    }
+
     // Into the group already held, not a new one. A sheet takes the group
     // when it opens and writes to it when you tap Add; a pull in between used
     // to swap in a fresh object, so the expense went onto a copy that was
@@ -280,12 +338,21 @@ class MullStore extends ChangeNotifier {
     refill(local.expenses, expenses);
     refill(local.settlements, settlements);
     refill(local.recurring, recurring);
+    refill(local.games, games);
+    refill(local.buyIns, buyIns);
+    refill(local.cashOuts, cashOuts);
+    if (keepLocalPoker && local.poker != null) {
+      // The group row as the server has it, plus the settings it cannot hold,
+      // or the row would look unsent forever.
+      acked['g'] = [server.name, server.icon, local.poker!.print].toString();
+    }
     local.acked
       ..clear()
       ..addAll(acked);
     return local
       ..name = groupChangedHere ? local.name : server.name
       ..icon = groupChangedHere ? local.icon : server.icon
+      ..poker = groupChangedHere || keepLocalPoker ? local.poker : server.poker
       ..syncedAt = server.syncedAt
       ..serverRev = server.serverRev;
   }

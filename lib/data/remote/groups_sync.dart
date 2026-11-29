@@ -93,6 +93,13 @@ class GroupsSync {
   Future<bool?> _hasRemoval() async =>
       _removal ??= await _probe(() => Backend.client.from('members').select('removed_at').limit(1));
 
+  /// Whether the 2026-11-30 poker migration is in: poker settings on a group,
+  /// its games, buy-ins and counts, and the game a result expense came from.
+  bool? _poker;
+
+  Future<bool?> _hasPoker() async =>
+      _poker ??= await _probe(() => Backend.client.from('poker_games').select('id').limit(1));
+
   /// True if the query works, false if Postgres says the table or column does
   /// not exist, and null for anything else — no signal, an expired token —
   /// which says nothing about the schema and must not be remembered.
@@ -260,6 +267,8 @@ class GroupsSync {
     if (extended == null || settlementExtras == null || await _hasReceipts() == null) return false;
     if (extended && await _hasAnchor() == null) return false;
     if (await _hasRemoval() == null) return false;
+    final poker = await _hasPoker();
+    if (poker == null) return false;
     try {
       final revs = await _revisions();
       if (revs == null) {
@@ -267,7 +276,7 @@ class GroupsSync {
         // way every pull used to.
         final groups = await _fetch(null, extended: extended, settlementExtras: settlementExtras);
         if (!stillTheirs()) return false;
-        _store.replaceGroups(groups, keepLocalSchedules: !extended);
+        _store.replaceGroups(groups, keepLocalSchedules: !extended, keepLocalPoker: !poker);
         return true;
       }
 
@@ -298,7 +307,7 @@ class GroupsSync {
         g.serverRev = revs[g.id];
       }
       if (!stillTheirs()) return false;
-      _store.replaceGroups(groups, keepLocalSchedules: !extended, present: revs.keys.toList());
+      _store.replaceGroups(groups, keepLocalSchedules: !extended, keepLocalPoker: !poker, present: revs.keys.toList());
       return true;
     } catch (e) {
       // A failed pull leaves what is already on screen alone. Blanking the
@@ -344,23 +353,33 @@ class GroupsSync {
     var query = Backend.client
         .from('groups')
         .select('''
-          id, name, created_at${extended ? ', kind, icon' : ''},
+          id, name, created_at${extended ? ', kind, icon' : ''}${_poker == true ? ', poker' : ''},
           members ( id, user_id, name, email, phone, upi_id${extended ? ', role' : ''}${_removal == true ? ', removed_at' : ''},
                     account:user_id ( name, upi_id ) ),
           expenses ( id, description, amount, payer_member_id, method, created_at,
-                     repeats_monthly, spent_on, deleted_at${extended ? ', recurring_id, note' : ''}${_receipts == true ? ', receipt_path, receipt_requested_by' : ''},
+                     repeats_monthly, spent_on, deleted_at${extended ? ', recurring_id, note' : ''}${_receipts == true ? ', receipt_path, receipt_requested_by' : ''}${_poker == true ? ', game_id' : ''},
                      expense_shares ( member_id, amount ) )${extended ? ''',
           recurring_expenses ( id, description, amount, payer_member_id, method,
                                frequency, next_due, ends_on, paused, auto_add,
                                last_added_on, created_at, deleted_at${_anchor == true ? ', anchor_day' : ''},
                                recurring_shares ( member_id, amount ) )''' : ''},
           settlements ( id, from_member_id, to_member_id, amount, status,
-                        utr, claimed_at, confirmed_at${settlementExtras ? ', is_offset, deleted_at' : ''} )
+                        utr, claimed_at, confirmed_at${settlementExtras ? ', is_offset, deleted_at' : ''} )${_poker == true ? ''',
+          poker_games ( id, name, started_at, ended_at, buy_in, chips_per_buy_in, chip_set, gap_split,
+                        started_by, deleted_at ),
+          poker_buyins ( id, game_id, member_id, amount, at, logged_by, deleted_at ),
+          poker_cashouts ( id, game_id, member_id, chips, breakdown, at, logged_by, deleted_at )''' : ''}
         ''')
         .isFilter('deleted_at', null)
         .isFilter('expenses.deleted_at', null);
     if (extended) query = query.isFilter('recurring_expenses.deleted_at', null);
     if (settlementExtras) query = query.isFilter('settlements.deleted_at', null);
+    if (_poker == true) {
+      query = query
+          .isFilter('poker_games.deleted_at', null)
+          .isFilter('poker_buyins.deleted_at', null)
+          .isFilter('poker_cashouts.deleted_at', null);
+    }
     // Named outright, so Postgres looks the groups up by key. Asking for
     // "every group" and letting RLS decide made it check every group in the
     // database against this account, one by one.
@@ -436,6 +455,7 @@ class GroupsSync {
           // Only a key of the shape this app writes; see [Receipts.isKey].
           receipt: Receipts.isKey(e['receipt_path'] as String?) ? e['receipt_path'] as String : null,
           receiptRequestedBy: e['receipt_requested_by'] as String?,
+          gameId: e['game_id'] as String?,
           date: DateTime.parse(e['spent_on'] as String),
           createdAt: e['created_at'] == null ? null : _instant(e['created_at']),
         ),
@@ -486,6 +506,52 @@ class GroupsSync {
       );
     }
 
+    List<ChipColour> chips(Object? v) => [
+      for (final c in (v as List? ?? const []))
+        if (c is Map && c['colour'] is String && c['value'] is num)
+          ChipColour(c['colour'] as String, (c['value'] as num).toInt()),
+    ];
+    final poker = row['poker'] is Map ? PokerSettings.fromJson((row['poker'] as Map).cast()) : null;
+    final games = [
+      for (final g in (row['poker_games'] as List? ?? const []))
+        if (g['deleted_at'] == null)
+          PokerGame(
+            id: g['id'] as String,
+            name: g['name'] as String? ?? 'Poker',
+            startedAt: _instant(g['started_at']),
+            endedAt: g['ended_at'] == null ? null : _instant(g['ended_at']),
+            buyIn: (g['buy_in'] as num).toInt(),
+            chipsPerBuyIn: (g['chips_per_buy_in'] as num).toInt(),
+            chipSet: chips(g['chip_set']),
+            gapSplit: (g['gap_split'] as num?)?.toInt() ?? 0,
+            startedBy: g['started_by'] as String? ?? '',
+          ),
+    ];
+    final buyIns = [
+      for (final b in (row['poker_buyins'] as List? ?? const []))
+        if (b['deleted_at'] == null)
+          PokerBuyIn(
+            id: b['id'] as String,
+            gameId: b['game_id'] as String,
+            memberId: b['member_id'] as String,
+            amount: (b['amount'] as num).toInt(),
+            at: _instant(b['at']),
+            loggedBy: b['logged_by'] as String? ?? '',
+          ),
+    ];
+    final cashOuts = [
+      for (final c in (row['poker_cashouts'] as List? ?? const []))
+        if (c['deleted_at'] == null)
+          PokerCashOut(
+            gameId: c['game_id'] as String,
+            memberId: c['member_id'] as String,
+            chips: (c['chips'] as num).toInt(),
+            breakdown: (c['breakdown'] as Map?)?.map((k, v) => MapEntry(k as String, (v as num).toInt())),
+            at: _instant(c['at']),
+            loggedBy: c['logged_by'] as String? ?? '',
+          ),
+    ];
+
     return Group(
       id: row['id'] as String,
       name: row['name'] as String? ?? '',
@@ -495,6 +561,10 @@ class GroupsSync {
       expenses: expenses,
       settlements: settlements,
       recurring: recurring,
+      poker: poker,
+      games: games,
+      buyIns: buyIns,
+      cashOuts: cashOuts,
       createdAt: _instant(row['created_at']),
       // It came from the server, so by definition the server has it.
       syncedAt: DateTime.now(),
@@ -575,6 +645,8 @@ class GroupsSync {
     if (extended == null || settlementExtras == null || receipts == null) return false;
     final anchor = extended ? await _hasAnchor() : false;
     if (anchor == null) return false;
+    final poker = await _hasPoker();
+    if (poker == null) return false;
 
     final printed = group.printed;
     bool dirty(String key) => group.isDirty(key, printed[key]!);
@@ -607,6 +679,7 @@ class GroupsSync {
           'created_by': me,
           if (extended) 'kind': group.kind.name,
           if (extended) 'icon': group.icon,
+          if (poker) 'poker': group.poker?.toJson(),
           if (fresh('g')) 'deleted_at': null,
         });
         landed(['g']);
@@ -673,7 +746,71 @@ class GroupsSync {
         landed([for (final r in schedules) 'r:${r.id}']);
       }
 
-      final expenses = [for (final e in group.expenses) if (dirty('e:${e.id}')) e];
+      // Games before the buy-ins, counts and result expenses that point at
+      // them. On a server without the poker tables they wait here, unsent.
+      if (poker) {
+        final games = [for (final g in group.games) if (dirty('pg:${g.id}')) g];
+        if (games.isNotEmpty) {
+          await db.from('poker_games').upsert([
+            for (final g in games)
+              {
+                'id': g.id,
+                'group_id': group.id,
+                'name': g.name,
+                'started_at': _stamp(g.startedAt),
+                'ended_at': g.endedAt == null ? null : _stamp(g.endedAt!),
+                'buy_in': g.buyIn,
+                'chips_per_buy_in': g.chipsPerBuyIn,
+                'chip_set': [for (final c in g.chipSet) c.toJson()],
+                'gap_split': g.gapSplit,
+                'started_by': g.startedBy,
+                if (fresh('pg:${g.id}')) 'deleted_at': null,
+              },
+          ]);
+          landed([for (final g in games) 'pg:${g.id}']);
+        }
+        final buyIns = [for (final b in group.buyIns) if (dirty('pb:${b.id}')) b];
+        if (buyIns.isNotEmpty) {
+          await db.from('poker_buyins').upsert([
+            for (final b in buyIns)
+              {
+                'id': b.id,
+                'group_id': group.id,
+                'game_id': b.gameId,
+                'member_id': b.memberId,
+                'amount': b.amount,
+                'at': _stamp(b.at),
+                'logged_by': b.loggedBy,
+                if (fresh('pb:${b.id}')) 'deleted_at': null,
+              },
+          ]);
+          landed([for (final b in buyIns) 'pb:${b.id}']);
+        }
+        final cashOuts = [for (final c in group.cashOuts) if (dirty('pc:${c.id}')) c];
+        if (cashOuts.isNotEmpty) {
+          await db.from('poker_cashouts').upsert([
+            for (final c in cashOuts)
+              {
+                'id': c.id,
+                'group_id': group.id,
+                'game_id': c.gameId,
+                'member_id': c.memberId,
+                'chips': c.chips,
+                'breakdown': c.breakdown,
+                'at': _stamp(c.at),
+                'logged_by': c.loggedBy,
+                // Counted again after a rebuy cleared it: back from the dead.
+                if (fresh('pc:${c.id}')) 'deleted_at': null,
+              },
+          ]);
+          landed([for (final c in cashOuts) 'pc:${c.id}']);
+        }
+      }
+
+      final expenses = [
+        for (final e in group.expenses)
+          if (dirty('e:${e.id}') && (poker || !e.isGameResult)) e,
+      ];
       if (expenses.isNotEmpty) {
         await db.from('expenses').upsert([
           for (final e in expenses)
@@ -692,6 +829,7 @@ class GroupsSync {
               if (extended) 'note': e.note,
               if (receipts) 'receipt_path': e.receipt,
               if (receipts) 'receipt_requested_by': e.receiptRequestedBy,
+              if (poker) 'game_id': e.gameId,
               if (fresh('e:${e.id}')) 'deleted_at': null,
             },
         ]);
@@ -742,7 +880,7 @@ class GroupsSync {
         landed([for (final s in settlements) 's:${s.id}']);
       }
 
-      await _applyTombstones(group, extended: extended, settlementExtras: settlementExtras);
+      await _applyTombstones(group, extended: extended, settlementExtras: settlementExtras, poker: poker);
       _store.markGroupSynced(group);
       if (!_store.hasPendingChanges) _store.setSyncTrouble(false);
       return true;
@@ -919,6 +1057,7 @@ class GroupsSync {
     Group group, {
     required bool extended,
     required bool settlementExtras,
+    bool poker = false,
   }) async {
     if (group.tombstones.isEmpty) return;
     final db = Backend.client;
@@ -959,6 +1098,11 @@ class GroupsSync {
     await each(TombstoneKind.expense, (ids) => softDelete('expenses', ids));
     if (extended) await each(TombstoneKind.recurring, (ids) => softDelete('recurring_expenses', ids));
     if (settlementExtras) await each(TombstoneKind.settlement, (ids) => softDelete('settlements', ids));
+    if (poker) {
+      await each(TombstoneKind.pokerCashOut, (ids) => softDelete('poker_cashouts', ids));
+      await each(TombstoneKind.pokerBuyIn, (ids) => softDelete('poker_buyins', ids));
+      await each(TombstoneKind.pokerGame, (ids) => softDelete('poker_games', ids));
+    }
     await each(TombstoneKind.member, (ids) => db.from('members').delete().inFilter('id', ids));
 
     _store.clearTombstones(group, done);
