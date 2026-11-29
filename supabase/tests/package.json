@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "",
   "scripts": {
-    "test": "node attacks.mjs && node flows.mjs && node invites.mjs && node nudges.mjs"
+    "test": "node attacks.mjs && node flows.mjs && node invites.mjs && node nudges.mjs && node poker.mjs"
   },
   "keywords": [],
   "author": "",
