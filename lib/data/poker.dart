@@ -159,6 +159,12 @@ List<Transfer> pairUp(Map<String, int> net, {required List<String> seatOrder}) {
   return payments;
 }
 
+const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/// "Poker · Fri 28 Nov": what a game is called in the ledger and on notices.
+String gameName(DateTime d) => 'Poker · ${_weekdays[d.weekday - 1]} ${d.day} ${_months[d.month - 1]}';
+
 /// Orders seats as [seatOrder] lists them; anyone not in it goes last, by id.
 int Function(String, String) _ranker(List<String> seatOrder) {
   final at = {for (var i = 0; i < seatOrder.length; i++) seatOrder[i]: i};

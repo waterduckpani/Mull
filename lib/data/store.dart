@@ -11,6 +11,7 @@ import '../core/money.dart';
 import '../core/review_ask.dart';
 import '../core/split.dart';
 import 'models.dart';
+import 'poker.dart';
 
 /// How many reminders one person may send another, and over what.
 ///
@@ -589,11 +590,13 @@ class MullStore extends ChangeNotifier {
     List<Member> friends = const [],
     GroupKind kind = GroupKind.group,
     String? icon,
+    PokerSettings? poker,
   }) {
     final group = Group(
       name: name.trim(),
       kind: kind,
       icon: icon,
+      poker: poker,
       members: [
         // Whoever starts a group runs it. Not a privilege so much as an
         // answer: somebody has to be able to rename it, remove the person who
@@ -845,6 +848,10 @@ class MullStore extends ChangeNotifier {
   /// What in the ledger stops [member] being taken out, in the words to say.
   /// The same checks the server makes in `remove_member`.
   String? _whyLedgerKeeps(Group group, Member member) {
+    final live = {for (final g in group.games) if (g.live) g.id};
+    if (group.buyIns.any((b) => b.memberId == member.id && live.contains(b.gameId))) {
+      return '${shortName(member)} is in a game that is still going. Finish it first.';
+    }
     if (!_ledgerNeeds(group, member)) return null;
     final name = shortName(member);
     if (member.isLinked) {
@@ -1200,7 +1207,212 @@ class MullStore extends ChangeNotifier {
     );
   }
 
+  // ------------------------------------------------------------------ poker
+
+  /// Starts a game and buys every player in once, because that is what
+  /// happens at the table: nobody sits down without chips.
+  PokerGame startGame(Group group, {required List<String> players}) {
+    final settings = group.poker ?? PokerSettings();
+    final me = group.you!.id;
+    final at = now();
+    final game = PokerGame(
+      name: gameName(at),
+      startedAt: at,
+      buyIn: settings.buyIn,
+      chipsPerBuyIn: settings.chipsPerBuyIn,
+      chipSet: List.of(settings.chips),
+      startedBy: me,
+    );
+    group.games.add(game);
+    for (final p in players) {
+      group.buyIns.add(PokerBuyIn(gameId: game.id, memberId: p, amount: game.buyIn, at: at, loggedBy: me));
+    }
+    _commitGroup(group);
+    return game;
+  }
+
+  /// A buy-in or a rebuy. Someone who had already been counted is back in
+  /// play, so their count goes.
+  PokerBuyIn logBuyIn(Group group, PokerGame game, String memberId, {int? amount}) {
+    final buyIn = PokerBuyIn(
+      gameId: game.id,
+      memberId: memberId,
+      amount: amount ?? game.buyIn,
+      at: now(),
+      loggedBy: group.you!.id,
+    );
+    group.buyIns.add(buyIn);
+    _clearCount(group, game, memberId);
+    _commitGroup(group);
+    return buyIn;
+  }
+
+  void removeBuyIn(Group group, PokerBuyIn buyIn) {
+    group.buyIns.removeWhere((b) => b.id == buyIn.id);
+    _tombstone(group, buyIn.id, TombstoneKind.pokerBuyIn);
+    _commitGroup(group);
+  }
+
+  void restoreBuyIn(Group group, PokerBuyIn buyIn) {
+    if (group.buyIns.any((b) => b.id == buyIn.id)) return;
+    group.buyIns.add(buyIn);
+    _untombstone(group, buyIn.id, TombstoneKind.pokerBuyIn);
+    group.acked.remove('pb:${buyIn.id}');
+    _commitGroup(group);
+  }
+
+  /// Records a stack. The same seat counted twice is one row, the later count.
+  void countStack(Group group, PokerGame game, String memberId, int chips, {Map<String, int>? breakdown}) {
+    final me = group.you!.id;
+    final id = PokerCashOut.idFor(game.id, memberId);
+    final held = group.cashOuts.where((c) => c.id == id).firstOrNull;
+    if (held != null) {
+      held
+        ..chips = chips
+        ..breakdown = breakdown
+        ..at = now()
+        ..loggedBy = me;
+    } else {
+      group.cashOuts.add(
+        PokerCashOut(gameId: game.id, memberId: memberId, chips: chips, breakdown: breakdown, at: now(), loggedBy: me),
+      );
+      // Counted again after a rebuy cleared it: the row is live once more.
+      _untombstone(group, id, TombstoneKind.pokerCashOut);
+      group.acked.remove('pc:$id');
+    }
+    _commitGroup(group);
+  }
+
+  void _clearCount(Group group, PokerGame game, String memberId) {
+    final id = PokerCashOut.idFor(game.id, memberId);
+    if (!group.cashOuts.any((c) => c.id == id)) return;
+    group.cashOuts.removeWhere((c) => c.id == id);
+    _tombstone(group, id, TombstoneKind.pokerCashOut);
+  }
+
+  /// Takes a count back, for a stack typed against the wrong name.
+  void clearCount(Group group, PokerGame game, String memberId) {
+    _clearCount(group, game, memberId);
+    _commitGroup(group);
+  }
+
+  /// The seats with chips in this game, in the group's own order.
+  List<String> playersIn(Group group, PokerGame game) {
+    final bought = {for (final b in group.buyIns) if (b.gameId == game.id) b.memberId};
+    return [for (final m in group.members) if (bought.contains(m.id)) m.id];
+  }
+
+  /// Ends a game and writes who pays whom into the ledger, as one expense per
+  /// winner: paid by them, shared by the people who pay them. Every balance,
+  /// reminder and net-off reads that with no code of its own.
+  ///
+  /// Throws, changing nothing, when a stack is not counted yet or the chips
+  /// do not add up and [splitGap] was not chosen.
+  List<Expense> finishGame(Group group, PokerGame game, {bool splitGap = false}) {
+    final result = settleGame(
+      game,
+      group.buyInsFor(game.id),
+      group.cashOutsFor(game.id),
+      seatOrder: [for (final m in group.members) m.id],
+      splitGap: splitGap,
+    );
+    game
+      ..endedAt = now()
+      ..gapSplit = result.gapChips;
+    final byWinner = <String, Map<String, int>>{};
+    for (final t in result.payments) {
+      byWinner.putIfAbsent(t.to, () => {})[t.from] = t.amount;
+    }
+    final posted = [
+      for (final MapEntry(key: winner, value: shares) in byWinner.entries)
+        Expense(
+          description: game.name,
+          amount: shares.values.fold(0, (s, v) => s + v),
+          payerId: winner,
+          shares: shares,
+          method: SplitMethod.exact,
+          gameId: game.id,
+          date: game.startedAt,
+          createdAt: now(),
+        ),
+    ];
+    group.expenses.addAll(posted);
+    _commitGroup(group);
+    // One line each, about their own night. No expense notices: three
+    // "Rohan added Poker" buzzes say less than "you're down ₹400, pay Kabir".
+    for (final MapEntry(key: seat, value: net) in result.net.entries) {
+      _tell(_gameNotice(group, game, seat, net, result.payments));
+    }
+    return posted;
+  }
+
+  Notice? _gameNotice(Group group, PokerGame game, String seat, int net, List<Transfer> payments) {
+    final to = _reachable(group, [seat]);
+    if (to.isEmpty) return null;
+    String name(String id) => switch (group.memberById(id)) {
+      final m? => _theirNameFor(m),
+      null => 'Someone',
+    };
+    final String body;
+    if (net > 0) {
+      final from = [for (final t in payments) if (t.to == seat) t];
+      final rest = [for (final t in from.skip(1)) ', ${name(t.from)} ${inr(t.amount)}'].join();
+      body = "You're up ${inr(net)} · ${name(from.first.from)} pays you ${inr(from.first.amount)}$rest";
+    } else if (net < 0) {
+      final owed = [for (final t in payments) if (t.from == seat) '${name(t.to)} ${inr(t.amount)}'];
+      body = "You're down ${inr(-net)} · pay ${owed.join(', ')}";
+    } else {
+      body = 'You broke even';
+    }
+    return Notice(
+      to: to,
+      groupId: group.id,
+      kind: NoticeKind.gameFinished,
+      title: game.name,
+      body: body,
+      amount: net.abs(),
+    );
+  }
+
+  /// Back to counting: the result comes out of the ledger, to be written
+  /// again on finishing. Payments already made stay; they are their own rows,
+  /// and the balance simply shows them against the new result.
+  void reopenGame(Group group, PokerGame game) {
+    _dropResults(group, game);
+    game
+      ..endedAt = null
+      ..gapSplit = 0;
+    _commitGroup(group);
+  }
+
+  void deleteGame(Group group, PokerGame game) {
+    _dropResults(group, game);
+    for (final b in group.buyInsFor(game.id)) {
+      _tombstone(group, b.id, TombstoneKind.pokerBuyIn);
+    }
+    for (final c in group.cashOutsFor(game.id)) {
+      _tombstone(group, c.id, TombstoneKind.pokerCashOut);
+    }
+    group.buyIns.removeWhere((b) => b.gameId == game.id);
+    group.cashOuts.removeWhere((c) => c.gameId == game.id);
+    group.games.removeWhere((g) => g.id == game.id);
+    _tombstone(group, game.id, TombstoneKind.pokerGame);
+    _commitGroup(group);
+  }
+
+  void _dropResults(Group group, PokerGame game) {
+    for (final e in group.expensesFor(game.id)) {
+      _tombstone(group, e.id, TombstoneKind.expense);
+    }
+    group.expenses.removeWhere((e) => e.gameId == game.id);
+  }
+
+  /// Whoever started it, or anyone who runs the group.
+  bool canManageGame(Group group, PokerGame game) => group.youAreAdmin || game.startedBy == group.you?.id;
+
   void removeExpense(Group group, Expense expense) {
+    // A game's result changes by reopening the game, never row by row.
+    if (expense.isGameResult) return;
     group.expenses.removeWhere((e) => e.id == expense.id);
     _tombstone(group, expense.id, TombstoneKind.expense);
     _commitGroup(group);
@@ -1236,7 +1448,11 @@ class MullStore extends ChangeNotifier {
 
   bool _couldWantBill(Group group, Expense expense) {
     final me = group.you?.id;
-    return me != null && expense.payerId != me && (expense.shares[me] ?? 0) > 0 && expense.receipt == null;
+    return me != null &&
+        !expense.isGameResult &&
+        expense.payerId != me &&
+        (expense.shares[me] ?? 0) > 0 &&
+        expense.receipt == null;
   }
 
   bool _payerOnMull(Group group, Expense expense) => group.memberById(expense.payerId)?.isLinked ?? false;
@@ -2637,6 +2853,9 @@ enum NoticeKind {
   receiptRequested,
   receiptAdded,
 
+  /// A poker game finished: your result, and who you pay or who pays you.
+  gameFinished,
+
   /// From Mull itself, on a timer: rent due, money owed in a quiet group, a
   /// group nobody has joined. Written by the server (run_nudges), never sent
   /// from a phone.
@@ -2659,6 +2878,7 @@ extension NoticeKindWire on NoticeKind {
     NoticeKind.receiptRequested => 'receipt_requested',
     NoticeKind.receiptAdded => 'receipt_added',
     NoticeKind.nudge => 'nudge',
+    NoticeKind.gameFinished => 'game_finished',
   };
 
   static NoticeKind read(String? value) => switch (value) {
@@ -2674,6 +2894,7 @@ extension NoticeKindWire on NoticeKind {
     'receipt_requested' => NoticeKind.receiptRequested,
     'receipt_added' => NoticeKind.receiptAdded,
     'nudge' => NoticeKind.nudge,
+    'game_finished' => NoticeKind.gameFinished,
     _ => NoticeKind.addedToGroup,
   };
 }
