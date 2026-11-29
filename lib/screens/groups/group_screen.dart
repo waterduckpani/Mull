@@ -7,6 +7,7 @@ import '../../ui/sheet.dart';
 import '../../ui/tokens.dart';
 import '../poker/buy_in_sheet.dart';
 import '../poker/games_tab.dart';
+import '../poker/live_game_card.dart';
 import '../poker/start_game_sheet.dart';
 import 'group_bar.dart';
 import 'group_sheets.dart';
@@ -124,7 +125,9 @@ class _GroupScreenState extends State<GroupScreen> {
               // is on, a new game when none is.
               onAdd: () => switch ((group.isPoker, live)) {
                 (true, [final game, ...]) => showBuyIn(context, group, game),
-                (true, []) => showStartGame(context, group),
+                (true, []) => showStartGame(context, group).then((game) {
+                  if (game != null && context.mounted) openGame(context, group, game);
+                }),
                 _ => showAddExpense(context, group),
               },
             ),

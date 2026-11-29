@@ -1,0 +1,208 @@
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mull/data/models.dart';
+import 'package:mull/data/poker.dart';
+import 'package:mull/data/store.dart';
+import 'package:mull/screens/poker/game_screen.dart';
+import 'package:mull/screens/poker/start_game_sheet.dart';
+import 'package:mull/ui/sheet.dart';
+import 'package:mull/ui/tokens.dart';
+
+/// A night at the table: start, rebuy, count, finish.
+void main() {
+  final navigator = GlobalKey<NavigatorState>();
+  late MullStore store;
+  late Group g;
+  late Member me, rohan, kabir;
+
+  setUp(() {
+    store = MullStore.memory()
+      ..autoNet = false
+      ..clock = (() => DateTime(2026, 11, 28, 21));
+    store.completeOnboarding(name: 'Host');
+    g = store.addGroup('Poker', ['Rohan', 'Kabir'], poker: PokerSettings());
+    [me, rohan, kabir] = g.members;
+  });
+
+  Future<void> pump(WidgetTester t, Widget home) async {
+    // Roomy: the test font is much wider than the app's.
+    await t.binding.setSurfaceSize(const Size(600, 1100));
+    await t.pumpWidget(
+      StoreScope(
+        store: store,
+        child: ListenableBuilder(
+          listenable: store,
+          builder: (_, _) => MaterialApp(navigatorKey: navigator, theme: buildTheme(MullColors.dark), home: home),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+  }
+
+  Future<void> openGame(WidgetTester t, PokerGame game) async {
+    await pump(t, const Placeholder());
+    navigator.currentState!.push(CupertinoPageRoute(builder: (_) => GameScreen(groupId: g.id, gameId: game.id)));
+    await t.pumpAndSettle();
+  }
+
+  void flowTest(String description, Future<void> Function(WidgetTester t) body) => testWidgets(description, (t) async {
+    final semantics = t.ensureSemantics();
+    try {
+      await body(t);
+    } finally {
+      // An undo toast keeps a timer; it goes with the test.
+      Toast.hide();
+      await t.pump(const Duration(seconds: 6));
+      semantics.dispose();
+      await t.binding.setSurfaceSize(null);
+    }
+  });
+
+  Future<void> count(WidgetTester t, Member who, int chips) async {
+    await t.enterText(find.byKey(ValueKey('count-${who.id}')), '$chips');
+    await t.pumpAndSettle();
+  }
+
+  // A second tap on the same button inside 350ms is read as a double tap and
+  // dropped (see Pressable). Next and Finish are the same button slot, so a
+  // person's pause between them is part of the test.
+  // The guard reads the frame clock, which only moves when a frame is drawn.
+  Future<void> pause(WidgetTester t) {
+    t.binding.scheduleFrame();
+    return t.pump(const Duration(milliseconds: 400));
+  }
+
+  Future<void> toCount(WidgetTester t) async {
+    await t.tap(find.text('Count chips'));
+    await t.pumpAndSettle();
+  }
+
+  flowTest('starting picks the players and buys them in', (t) async {
+    PokerGame? started;
+    await pump(
+      t,
+      Builder(
+        builder: (context) => Center(
+          child: TextButton(onPressed: () async => started = await showStartGame(context, g), child: const Text('go')),
+        ),
+      ),
+    );
+    await t.tap(find.text('go'));
+    await t.pumpAndSettle();
+    expect(find.text("Who's playing?"), findsOneWidget);
+    await t.tap(find.text('Kabir')); // sitting this one out
+    await t.pumpAndSettle();
+    await t.tap(find.text('Next'));
+    await t.pumpAndSettle();
+    expect(find.text('Start game'), findsOneWidget);
+    await pause(t);
+    await t.tap(find.text('Start game'));
+    await t.pumpAndSettle();
+    expect(started, isNotNull);
+    expect(store.playersIn(g, started!), [me.id, rohan.id]);
+    expect(g.buyInsFor(started!.id).map((b) => b.amount), [500, 500]);
+  });
+
+  flowTest('start → rebuy → count → finish', (t) async {
+    final game = store.startGame(g, players: [me.id, rohan.id, kabir.id]);
+    await openGame(t, game);
+    await t.tap(find.bySemanticsLabel('Rebuy for Rohan'));
+    await t.pumpAndSettle();
+    expect(g.buyInsFor(game.id).where((b) => b.memberId == rohan.id), hasLength(2));
+    expect(find.text('2 buy-ins · ₹1,000'), findsOneWidget);
+
+    await toCount(t);
+    await count(t, me, 1200);
+    await count(t, rohan, 0);
+    await count(t, kabir, 800);
+    expect(find.text('Chips add up ✓'), findsOneWidget);
+    await t.tap(find.text('Next'));
+    await t.pumpAndSettle();
+    expect(find.text('Rohan pays you ₹700'), findsOneWidget);
+    expect(find.text('Rohan pays Kabir ₹300'), findsOneWidget);
+    await pause(t);
+    await t.tap(find.text('Finish'));
+    await t.pumpAndSettle();
+
+    final expected = settleGame(game, g.buyInsFor(game.id), g.cashOutsFor(game.id),
+        seatOrder: [for (final m in g.members) m.id]);
+    expect(game.live, isFalse);
+    expect(gameResult(g, game.id), {for (final e in expected.net.entries) if (e.value != 0) e.key: e.value});
+    expect(find.text('Rohan pays you ₹700'), findsOneWidget, reason: 'the finished game shows its payments');
+  });
+
+  flowTest('a gap blocks Finish until it is split', (t) async {
+    final game = store.startGame(g, players: [me.id, rohan.id, kabir.id]);
+    await openGame(t, game);
+    await toCount(t);
+    await count(t, me, 600);
+    await count(t, rohan, 500);
+    await count(t, kabir, 300);
+    expect(find.text('100 chips missing (₹100)'), findsOneWidget);
+    await t.tap(find.text('Next'));
+    await t.pumpAndSettle();
+    expect(find.text('Finish'), findsNothing);
+    await t.tap(find.text('Split it between everyone'));
+    await t.pumpAndSettle();
+    expect(find.text('100 chips short, split 3 ways'), findsOneWidget);
+    await t.tap(find.text('Finish'));
+    await t.pumpAndSettle();
+    expect(game.live, isFalse);
+    expect(game.gapSplit, -100);
+  });
+
+  flowTest('busted is a tap', (t) async {
+    final game = store.startGame(g, players: [me.id, rohan.id]);
+    await openGame(t, game);
+    await toCount(t);
+    await t.tap(find.bySemanticsLabel('Rohan busted'));
+    await t.pumpAndSettle();
+    expect(g.cashOutsFor(game.id).single.chips, 0);
+  });
+
+  flowTest('counting by colour adds it up', (t) async {
+    g.poker!.chips = const [ChipColour('red', 100), ChipColour('blue', 25)];
+    final game = store.startGame(g, players: [me.id, rohan.id]);
+    await openGame(t, game);
+    await toCount(t);
+    for (var i = 0; i < 4; i++) {
+      await t.tap(find.bySemanticsLabel('More red for Rohan'));
+    }
+    for (var i = 0; i < 7; i++) {
+      await t.tap(find.bySemanticsLabel('More blue for Rohan'));
+    }
+    await t.pumpAndSettle();
+    final counted = g.cashOutsFor(game.id).single;
+    expect(counted.chips, 575);
+    expect(counted.breakdown, {'red': 4, 'blue': 7});
+    expect(find.text('575'), findsOneWidget);
+  });
+
+  flowTest('a rebuy can be undone', (t) async {
+    final game = store.startGame(g, players: [me.id, rohan.id]);
+    await openGame(t, game);
+    await t.tap(find.bySemanticsLabel('Rebuy for Rohan'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Undo'));
+    await t.pumpAndSettle();
+    expect(g.buyInsFor(game.id).where((b) => b.memberId == rohan.id), hasLength(1));
+  });
+
+  flowTest('only the starter or an admin sees Reopen', (t) async {
+    final game = store.startGame(g, players: [me.id, rohan.id]);
+    store.countStack(g, game, me.id, 500);
+    store.countStack(g, game, rohan.id, 500);
+    store.finishGame(g, game);
+    await openGame(t, game);
+    expect(find.bySemanticsLabel('Game options'), findsOneWidget);
+
+    final theirs = PokerGame(name: 'Poker · Thu 27 Nov', startedAt: DateTime(2026, 11, 27), endedAt: DateTime(2026, 11, 27, 23),
+        buyIn: 500, chipsPerBuyIn: 500, startedBy: rohan.id);
+    g.games.add(theirs);
+    me.role = MemberRole.member;
+    navigator.currentState!.push(CupertinoPageRoute(builder: (_) => GameScreen(groupId: g.id, gameId: theirs.id)));
+    await t.pumpAndSettle();
+    expect(find.bySemanticsLabel('Game options').hitTestable(), findsNothing);
+  });
+}

@@ -1278,15 +1278,23 @@ class MullStore extends ChangeNotifier {
 
   /// Starts a game and buys every player in once, because that is what
   /// happens at the table: nobody sits down without chips.
-  PokerGame startGame(Group group, {required List<String> players}) {
+  ///
+  /// [buyIn] and [chipsPerBuyIn] change this game's rate, and become the
+  /// group's for next time when an admin starts it.
+  PokerGame startGame(Group group, {required List<String> players, int? buyIn, int? chipsPerBuyIn}) {
     final settings = group.poker ?? PokerSettings();
+    if (group.youAreAdmin && group.poker != null) {
+      settings
+        ..buyIn = buyIn ?? settings.buyIn
+        ..chipsPerBuyIn = chipsPerBuyIn ?? settings.chipsPerBuyIn;
+    }
     final me = group.you!.id;
     final at = now();
     final game = PokerGame(
       name: gameName(at),
       startedAt: at,
-      buyIn: settings.buyIn,
-      chipsPerBuyIn: settings.chipsPerBuyIn,
+      buyIn: buyIn ?? settings.buyIn,
+      chipsPerBuyIn: chipsPerBuyIn ?? settings.chipsPerBuyIn,
       chipSet: List.of(settings.chips),
       startedBy: me,
     );

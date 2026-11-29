@@ -1,0 +1,376 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../core/money.dart';
+import '../../data/models.dart';
+import '../../data/poker.dart';
+import '../../data/store.dart';
+import '../../ui/icons.dart';
+import '../../ui/page.dart';
+import '../../ui/sheet.dart';
+import '../../ui/tokens.dart';
+import '../../ui/widgets.dart';
+import 'game_screen.dart';
+
+/// "Chips add up ✓", "100 chips missing (₹100)", "60 extra chips (₹60)".
+String checkLine(ChipCheck check) => switch (check.gapChips) {
+  0 => 'Chips add up ✓',
+  < 0 => '${-check.gapChips} chips missing (${inr(-check.gapRupees)})',
+  _ => '${check.gapChips} extra chips (${inr(check.gapRupees)})',
+};
+
+String _colourName(String key) => '${key[0].toUpperCase()}${key.substring(1)}';
+
+/// The end of the night in two steps: count every stack, then see who pays
+/// whom and finish.
+///
+/// Every count is saved as it is typed, so a count made on someone else's
+/// phone shows up here, and nothing is lost if the screen closes.
+class CountFlow extends StatefulWidget {
+  const CountFlow({super.key, required this.groupId, required this.gameId});
+
+  final String groupId;
+  final String gameId;
+
+  @override
+  State<CountFlow> createState() => _CountFlowState();
+}
+
+class _CountFlowState extends State<CountFlow> {
+  int _step = 0;
+  bool _split = false;
+  final _fields = <String, TextEditingController>{};
+  final _byColour = <String, Map<String, int>>{};
+
+  @override
+  void dispose() {
+    for (final f in _fields.values) {
+      f.dispose();
+    }
+    super.dispose();
+  }
+
+  TextEditingController _field(PokerCashOut? counted, String id) =>
+      _fields.putIfAbsent(id, () => TextEditingController(text: counted == null ? '' : '${counted.chips}'));
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.store;
+    final group = store.groupById(widget.groupId);
+    final game = group?.gameById(widget.gameId);
+    if (group == null || game == null) return const SizedBox.shrink();
+    return _step == 0 ? _count(context, group, game) : _results(context, group, game);
+  }
+
+  Widget _count(BuildContext context, Group group, PokerGame game) {
+    final store = context.store;
+    final c = context.c;
+    final me = group.you?.id;
+    final players = store.playersIn(group, game)..sort((a, b) => (a == me ? 0 : 1).compareTo(b == me ? 0 : 1));
+    final counted = {for (final x in group.cashOutsFor(game.id)) x.memberId: x};
+    final check = chipCheck(game, group.buyInsFor(game.id), group.cashOutsFor(game.id));
+    final everyone = players.every(counted.containsKey);
+
+    return MullPage(
+      glow: const GlowSpec(size: 440, top: -160, right: -150),
+      header: const DetailBar(label: '1 of 2'),
+      bottom: PillButton(
+        'Next',
+        glyph: MullGlyph.chevronRight,
+        glyphTrailing: true,
+        onTap: everyone ? () => setState(() => _step = 1) : null,
+      ),
+      children: [
+        PageTitle(
+          'Count chips',
+          subtitle: everyone ? checkLine(check) : '${counted.length} of ${players.length} counted',
+          padding: const EdgeInsets.fromLTRB(Gutter.text, 22, Gutter.text, 0),
+        ),
+        if (everyone)
+          const SizedBox.shrink()
+        else
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Gutter.text, 10, Gutter.text, 0),
+            child: Text(checkLine(check), style: MullType.caption(c.ink3, size: 12.5)),
+          ),
+        const SizedBox(height: 18),
+        for (final id in players)
+          if (group.memberById(id) case final m?)
+            _stack(context, group, game, m, counted[id], you: id == me),
+      ],
+    );
+  }
+
+  Widget _stack(BuildContext context, Group group, PokerGame game, Member m, PokerCashOut? counted, {required bool you}) {
+    final store = context.store;
+    final c = context.c;
+    final name = store.shortName(m);
+    final byColour = game.chipSet.isNotEmpty;
+
+    void save(int chips, {Map<String, int>? breakdown}) =>
+        store.countStack(group, game, m.id, chips, breakdown: breakdown);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Gutter.card, 0, Gutter.card, 10),
+      child: Surface(
+        padding: const EdgeInsets.fromLTRB(22, 16, 16, 18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(child: Text(you ? 'Your stack' : name, style: MullType.cardTitle(c.ink, size: 16))),
+                Semantics(
+                  container: true,
+                  label: '$name busted',
+                  button: true,
+                  excludeSemantics: true,
+                  child: InlineButton(
+                    'Busted',
+                    filled: false,
+                    height: 34,
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      _fields[m.id]?.text = '0';
+                      if (byColour) _byColour[m.id] = {for (final x in game.chipSet) x.colour: 0};
+                      save(0, breakdown: byColour ? _byColour[m.id] : null);
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (byColour)
+              ..._steppers(context, game, m, name, counted, save)
+            else
+              TextField(
+                key: ValueKey('count-${m.id}'),
+                controller: _field(counted, m.id),
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(7)],
+                style: excon(26, tracking: -.02, color: c.ink),
+                decoration: InputDecoration.collapsed(
+                  hintText: 'chips',
+                  hintStyle: excon(26, tracking: -.02, color: c.ink3.withValues(alpha: .55)),
+                ),
+                onChanged: (typed) {
+                  final chips = int.tryParse(typed);
+                  if (chips == null) {
+                    store.clearCount(group, game, m.id);
+                  } else {
+                    save(chips);
+                  }
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// "Red · 100" with a − and a + for each colour, and the total under them.
+  /// Colour is said in words: there is none anywhere else in this design.
+  List<Widget> _steppers(
+    BuildContext context,
+    PokerGame game,
+    Member m,
+    String name,
+    PokerCashOut? counted,
+    void Function(int chips, {Map<String, int>? breakdown}) save,
+  ) {
+    final c = context.c;
+    final counts = _byColour.putIfAbsent(
+      m.id,
+      () => {for (final x in game.chipSet) x.colour: counted?.breakdown?[x.colour] ?? 0},
+    );
+    final total = game.chipSet.fold(0, (s, x) => s + (counts[x.colour] ?? 0) * x.value);
+
+    void move(String colour, int by) {
+      final next = (counts[colour] ?? 0) + by;
+      if (next < 0) return;
+      setState(() => counts[colour] = next);
+      save(game.chipSet.fold(0, (s, x) => s + (counts[x.colour] ?? 0) * x.value), breakdown: Map.of(counts));
+    }
+
+    return [
+      for (final chip in game.chipSet)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text('${_colourName(chip.colour)} · ${chip.value}', style: ranade(14.5, color: c.ink2)),
+              ),
+              _Step(
+                label: 'Fewer ${chip.colour} for $name',
+                onTap: () => move(chip.colour, -1),
+                child: Text('−', style: ranade(18, color: c.ink)),
+              ),
+              SizedBox(
+                width: 44,
+                child: Text('${counts[chip.colour] ?? 0}', textAlign: TextAlign.center, style: ranade(16, color: c.ink)),
+              ),
+              _Step(
+                label: 'More ${chip.colour} for $name',
+                onTap: () => move(chip.colour, 1),
+                child: MullIcon(MullGlyph.plus, size: 15, color: c.ink, strokeWidth: 1.8),
+              ),
+            ],
+          ),
+        ),
+      const SizedBox(height: 6),
+      Text('$total', style: excon(26, tracking: -.02, color: c.ink)),
+    ];
+  }
+
+  Widget _results(BuildContext context, Group group, PokerGame game) {
+    final store = context.store;
+    final c = context.c;
+    final buyIns = group.buyInsFor(game.id);
+    final cashOuts = group.cashOutsFor(game.id);
+    final check = chipCheck(game, buyIns, cashOuts);
+    final players = store.playersIn(group, game);
+    final settled = check.balanced || _split;
+    final result = settled
+        ? settleGame(game, buyIns, cashOuts, seatOrder: [for (final m in group.members) m.id], splitGap: _split)
+        : null;
+
+    return MullPage(
+      glow: const GlowSpec(size: 440, top: -160, right: -150),
+      header: DetailBar(label: '2 of 2', leading: BackButtonCircle(onTap: () => setState(() => _step = 0))),
+      bottom: result == null
+          ? null
+          : PillButton(
+              'Finish',
+              onTap: () {
+                store.finishGame(group, game, splitGap: _split);
+                HapticFeedback.mediumImpact();
+                Navigator.of(context).pop();
+              },
+            ),
+      children: [
+        PageTitle('Who pays whom', padding: const EdgeInsets.fromLTRB(Gutter.text, 22, Gutter.text, 0)),
+        if (result == null)
+          Surface(
+            lift: Lift.focal,
+            radius: 28,
+            margin: const EdgeInsets.fromLTRB(Gutter.card, 30, Gutter.card, 0),
+            padding: const EdgeInsets.fromLTRB(22, 20, 22, 22),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(checkLine(check), style: MullType.cardTitle(c.ink, size: 18)),
+                const SizedBox(height: 10),
+                Text(
+                  'Count again, or share the difference equally so nobody is singled out for it.',
+                  style: MullType.body(c.ink3),
+                ),
+                const SizedBox(height: 20),
+                InlineButton('Recount', height: 46, expand: true, filled: false, onTap: () => setState(() => _step = 0)),
+                const SizedBox(height: 8),
+                InlineButton('Split it between everyone', height: 46, expand: true, onTap: () => setState(() => _split = true)),
+              ],
+            ),
+          )
+        else ...[
+          if (_split && !check.balanced)
+            Footnote(
+              gapLine(check.gapChips, players.length),
+              padding: const EdgeInsets.fromLTRB(Gutter.text, 14, Gutter.text, 0),
+            ),
+          const Eyebrow('How it went', size: 10.5, tracking: .18, padding: EdgeInsets.fromLTRB(Gutter.text, 30, Gutter.text, 6)),
+          for (final id in players)
+            if (group.memberById(id) case final m?)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(Gutter.text, 8, Gutter.text, 0),
+                child: Row(
+                  children: [
+                    Expanded(child: Text(store.shortName(m), style: ranade(15.5, color: c.ink))),
+                    Text(upDown(result.net[id] ?? 0), style: ranade(15.5, color: c.ink2)),
+                  ],
+                ),
+              ),
+          if (result.payments.isNotEmpty) ...[
+            const Eyebrow('Payments', size: 10.5, tracking: .18, padding: EdgeInsets.fromLTRB(Gutter.text, 30, Gutter.text, 6)),
+            for (final t in result.payments)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(Gutter.text, 8, Gutter.text, 0),
+                child: Text(paymentLine(store, group, t), style: ranade(15.5, color: c.ink)),
+              ),
+          ],
+        ],
+      ],
+    );
+  }
+}
+
+/// A − or + beside a chip colour.
+///
+/// Not a [CircleButton]: that one drops a second tap inside 350ms as a
+/// double tap, and counting seven blue chips is seven quick taps.
+class _Step extends StatelessWidget {
+  const _Step({required this.label, required this.onTap, required this.child});
+
+  final String label;
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    button: true,
+    label: label,
+    excludeSemantics: true,
+    onTap: onTap,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: Container(
+        width: 44,
+        height: 44,
+        alignment: Alignment.center,
+        decoration: surfaceOf(context.c, Lift.card, radius: BorderRadius.circular(22)),
+        child: child,
+      ),
+    ),
+  );
+}
+
+/// Cashes one player out mid-game: count their stack now.
+Future<void> showCountOne(BuildContext context, Group group, PokerGame game, Member m) {
+  final store = context.readStore;
+  final field = TextEditingController();
+  return showMullSheet<void>(
+    context,
+    fitContent: true,
+    builder: (sheet) => Padding(
+      padding: const EdgeInsets.only(bottom: 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SheetHeader('Cash out ${store.shortName(m)}'),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(30, 12, 30, 24),
+            child: BigField(controller: field, numeric: true, hint: 'chips', autofocus: true),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: PillButton(
+              'Save',
+              onTap: () {
+                final chips = int.tryParse(field.text.replaceAll(RegExp(r'[^0-9]'), ''));
+                if (chips == null) return;
+                store.countStack(group, game, m.id, chips);
+                Navigator.of(sheet).pop();
+              },
+            ),
+          ),
+        ],
+      ),
+    ),
+  ).whenComplete(field.dispose);
+}
