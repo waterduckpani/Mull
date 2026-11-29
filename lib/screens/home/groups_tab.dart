@@ -29,7 +29,7 @@ class GroupsTabPage extends StatelessWidget {
   final double bottomInset;
 
   /// Starts a group.
-  final Future<void> Function({String? name}) onStart;
+  final Future<void> Function({String? name, bool poker}) onStart;
 
   /// Up to this many groups, each gets a card rather than a line.
   static const roomyUpTo = 2;

@@ -82,6 +82,7 @@ const groupIcons = <GroupIcon>[
   GroupIcon('movie', Icons.local_movies_outlined, ['cinema', 'pvr', 'film', 'tickets']),
   GroupIcon('music', Icons.music_note_outlined, ['concert', 'gig', 'spotify', 'band']),
   GroupIcon('game', Icons.sports_esports_outlined, ['gaming', 'console', 'playstation', 'lan']),
+  GroupIcon('cards', Icons.style_outlined, ['poker', 'teen patti', 'chips', 'rummy']),
   GroupIcon('camera', Icons.photo_camera_outlined, ['shoot', 'photos', 'trip']),
   GroupIcon('book', Icons.menu_book_outlined, ['study', 'college', 'course', 'notes']),
   GroupIcon('ticket', Icons.confirmation_number_outlined, ['event', 'entry', 'booking', 'pass']),

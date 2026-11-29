@@ -25,6 +25,7 @@ Future<Group?> showCreateGroup(
   BuildContext context, {
   String? name,
   GroupKind kind = GroupKind.group,
+  bool poker = false,
 }) {
   return Navigator.of(context).push<Group>(
     PageRouteBuilder(
@@ -32,7 +33,7 @@ Future<Group?> showCreateGroup(
       reverseTransitionDuration: const Duration(milliseconds: 280),
       opaque: false,
       barrierColor: null,
-      pageBuilder: (_, _, _) => CreateGroupFlow(initialName: name, kind: kind),
+      pageBuilder: (_, _, _) => CreateGroupFlow(initialName: name, kind: kind, poker: poker),
       transitionsBuilder: (context, animation, _, child) {
         final t = CurvedAnimation(
           parent: animation,
@@ -52,11 +53,14 @@ Future<Group?> showCreateGroup(
 }
 
 class CreateGroupFlow extends StatefulWidget {
-  const CreateGroupFlow({super.key, this.initialName, this.kind = GroupKind.group});
+  const CreateGroupFlow({super.key, this.initialName, this.kind = GroupKind.group, this.poker = false});
 
   /// Pre-filled when the flow was started from a suggestion on the home screen.
   final String? initialName;
   final GroupKind kind;
+
+  /// Starts with the poker switch on: the flow came from the Poker tile.
+  final bool poker;
 
   @override
   State<CreateGroupFlow> createState() => _CreateGroupFlowState();
@@ -90,6 +94,10 @@ class _CreateGroupFlowState extends State<CreateGroupFlow> {
   /// making someone back out and start again to say which one they meant is
   /// the kind of dead end that loses people.
   late bool _direct = widget.kind == GroupKind.direct;
+
+  /// A poker group is one from the day it is made, and only then: the switch
+  /// lives here and nowhere else.
+  late bool _poker = widget.poker;
 
   @override
   void initState() {
@@ -193,6 +201,7 @@ class _CreateGroupFlowState extends State<CreateGroupFlow> {
         _title,
         _typed,
         icon: _icon ?? _suggestedIcon,
+        poker: _poker ? PokerSettings() : null,
         friends: [
           for (final f in _pickedFriends)
             Member(name: f.label, userId: f.userId, email: f.email, upiId: f.upiId),
@@ -283,32 +292,21 @@ class _CreateGroupFlowState extends State<CreateGroupFlow> {
             ],
           ),
         ),
+        // The presets (Flat, Dinner, Weekend, Trip) lived here until
+        // 2026-11-29. Bharat swapped them for the one choice the name cannot
+        // make for you: whether this is a poker group.
         Padding(
           padding: const EdgeInsets.fromLTRB(Gutter.text, 26, Gutter.text, 0),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final suggestion in const ['Flat', 'Dinner', 'Weekend', 'Trip'])
-                ChipButton(
-                  suggestion,
-                  selected: _title.toLowerCase() == suggestion.toLowerCase(),
-                  onTap: () {
-                    _name
-                      ..text = suggestion
-                      ..selection = TextSelection.collapsed(offset: suggestion.length);
-                  },
-                ),
-            ],
-          ),
+          child: _PokerSwitch(value: _poker, onChanged: (on) => setState(() => _poker = on)),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(Gutter.text, 26, Gutter.text, 0),
-          child: Text(
-            'A trip, the flat, a night out. Anywhere costs get shared.',
-            style: MullType.caption(c.ink3),
+        if (!_poker)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Gutter.text, 18, Gutter.text, 0),
+            child: Text(
+              'A trip, the flat, a night out. Anywhere costs get shared.',
+              style: MullType.caption(c.ink3),
+            ),
           ),
-        ),
         Padding(
           padding: const EdgeInsets.fromLTRB(Gutter.text, 26, Gutter.text, 0),
           child: Pressable(
@@ -437,6 +435,48 @@ class _CreateGroupFlowState extends State<CreateGroupFlow> {
 }
 
 /// The quiet "+ do this" line under a list.
+/// "Poker group", with a switch: the only choice on the name step.
+///
+/// The whole row toggles, not just the switch, because the words are the
+/// bigger target and the thing people actually read.
+class _PokerSwitch extends StatelessWidget {
+  const _PokerSwitch({required this.value, required this.onChanged});
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => onChanged(!value),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(20, 16, 16, 18),
+        decoration: BoxDecoration(color: c.quiet, borderRadius: BorderRadius.circular(22)),
+        child: Row(
+          children: [
+            Expanded(
+              child: ExcludeSemantics(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Poker group', style: MullType.cardTitle(c.ink, size: 16)),
+                    const SizedBox(height: 4),
+                    Text('Buy-ins, chip counts and who pays whom', style: MullType.caption(c.ink3)),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 16),
+            MullToggle(value: value, onChanged: onChanged, semanticLabel: 'Poker group'),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _AddRow extends StatelessWidget {
   const _AddRow({required this.label, required this.onTap});
 

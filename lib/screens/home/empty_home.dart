@@ -25,13 +25,13 @@ class EmptyHome extends StatelessWidget {
   const EmptyHome({super.key, required this.onStart, required this.requests});
 
   /// Starts a group, named when a tile was tapped.
-  final Future<void> Function({String? name}) onStart;
+  final Future<void> Function({String? name, bool poker}) onStart;
 
   /// The "wants to split with you" card, under the people it is about.
   final Widget requests;
 
   /// What people actually split, in the order they split it.
-  static const starters = ['Flat', 'Trip', 'Dinner', 'Night out', 'Office'];
+  static const starters = ['Flat', 'Trip', 'Dinner', 'Night out', 'Poker'];
 
   @override
   Widget build(BuildContext context) {
@@ -43,7 +43,7 @@ class EmptyHome extends StatelessWidget {
         _StartTile(
           label: starter,
           icon: groupGlyph(suggestGroupIcon(starter)),
-          onTap: () => onStart(name: starter),
+          onTap: () => onStart(name: starter, poker: starter == 'Poker'),
         ),
       _StartTile(label: 'Your own', onTap: onStart),
     ];

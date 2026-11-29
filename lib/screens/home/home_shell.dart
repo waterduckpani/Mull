@@ -78,8 +78,8 @@ class _HomeShellState extends State<HomeShell> {
 
   void _select(HomeTab tab) => setState(() => _tab = tab);
 
-  Future<void> _start({String? name}) async {
-    final group = await showCreateGroup(context, name: name);
+  Future<void> _start({String? name, bool poker = false}) async {
+    final group = await showCreateGroup(context, name: name, poker: poker);
     if (group != null && mounted) {
       await Navigator.of(context).push(CupertinoPageRoute(builder: (_) => GroupScreen(groupId: group.id)));
     }

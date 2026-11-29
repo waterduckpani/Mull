@@ -36,7 +36,7 @@ class HomeTabPage extends StatelessWidget {
   final double bottomInset;
 
   /// Starts a group, from the empty screen's chips.
-  final Future<void> Function({String? name}) onStart;
+  final Future<void> Function({String? name, bool poker}) onStart;
 
   @override
   Widget build(BuildContext context) {

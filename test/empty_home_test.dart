@@ -78,6 +78,22 @@ void main() {
     expect(flow.initialName, 'Trip');
   });
 
+  test('the tiles: Office made way for Poker', () {
+    expect(EmptyHome.starters, ['Flat', 'Trip', 'Dinner', 'Night out', 'Poker']);
+  });
+
+  emptyTest('the Poker tile starts a poker group', (t) async {
+    await pumpShell(t);
+    expect(find.bySemanticsLabel('Start a group: Office'), findsNothing);
+    await t.ensureVisible(find.bySemanticsLabel('Start a group: Poker'));
+    await t.pumpAndSettle();
+    await t.tap(find.bySemanticsLabel('Start a group: Poker'));
+    await t.pumpAndSettle();
+    final flow = t.widget<CreateGroupFlow>(find.byType(CreateGroupFlow));
+    expect(flow.initialName, 'Poker');
+    expect(flow.poker, isTrue);
+  });
+
   emptyTest('"Your own" starts a blank one', (t) async {
     await pumpShell(t);
     await t.ensureVisible(find.bySemanticsLabel('Start a group of your own'));
