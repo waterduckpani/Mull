@@ -1,7 +1,7 @@
 name: mull
 description: "Mull — split money with people, settled over UPI."
 publish_to: 'none'
-version: 1.2.1+1
+version: 1.2.2+1
 
 environment:
   sdk: ^3.13.0
@@ -15,6 +15,7 @@ dependencies:
   supabase_flutter: ^2.17.2
   share_plus: ^13.3.0
   image_picker: ^1.2.3
+  in_app_review: ^2.0.12
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -45,6 +45,17 @@ class Notified {
 
   bool get unread => readAt == null;
 
+  Notified markedRead(DateTime at) => Notified(
+    id: id,
+    kind: kind,
+    title: title,
+    body: body,
+    at: this.at,
+    groupId: groupId,
+    amount: amount,
+    readAt: at,
+  );
+
   factory Notified.fromRow(Map<String, dynamic> row) => Notified(
     id: row['id'] as String,
     kind: NoticeKindWire.read(row['kind'] as String?),
@@ -71,8 +82,11 @@ enum ReminderOutcome {
 class NoticesService {
   static const _columns = 'id, kind, title, body, amount, group_id, created_at, read_at';
 
-  static Future<List<Notified>> list({int limit = 60}) async {
-    if (!Backend.isAvailable || !Backend.isSignedIn) return const [];
+  /// Null when the server could not be asked — not the same as an empty
+  /// inbox. Treating a failed fetch as "no notices" emptied the inbox and
+  /// zeroed the badge every time the app came back on a weak signal.
+  static Future<List<Notified>?> list({int limit = 60}) async {
+    if (!Backend.isAvailable || !Backend.isSignedIn) return null;
     try {
       final rows = await Backend.client
           .from('notices')
@@ -82,19 +96,22 @@ class NoticesService {
       return [for (final row in rows as List) Notified.fromRow(row as Map<String, dynamic>)];
     } catch (e) {
       debugPrint('mull: notices list failed ($e)');
-      return const [];
+      return null;
     }
   }
 
-  static Future<void> markRead(Iterable<String> ids) async {
-    if (!Backend.isAvailable || ids.isEmpty) return;
+  /// False when it did not reach the server.
+  static Future<bool> markRead(Iterable<String> ids) async {
+    if (!Backend.isAvailable || ids.isEmpty) return true;
     try {
       await Backend.client
           .from('notices')
           .update({'read_at': DateTime.now().toUtc().toIso8601String()})
           .inFilter('id', ids.toList());
+      return true;
     } catch (e) {
       debugPrint('mull: markRead failed ($e)');
+      return false;
     }
   }
 

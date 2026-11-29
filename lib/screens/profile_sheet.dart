@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:in_app_review/in_app_review.dart';
 
 import '../core/links.dart';
 import '../core/upi.dart';
@@ -81,7 +82,6 @@ class _AccountRowState extends State<_AccountRow> {
           'Sign out',
           onTap: () async {
             final store = context.readStore;
-            final nav = Navigator.of(context);
             // Everything local goes with the account, so anything that has not
             // reached the server yet goes with it. Say so first.
             if (store.hasPendingChanges &&
@@ -99,8 +99,10 @@ class _AccountRowState extends State<_AccountRow> {
             // Leaving them behind showed the next person to sign in a ledger
             // that was not theirs, under your name and with your UPI ID in
             // their reminders.
+            // No pop: this is a tab now, not a sheet. Popping took the home
+            // screen off with it, and the app went blank while the sign-in
+            // screen faded in. The root swaps the whole app out by itself.
             await store.forgetAccount();
-            nav.pop();
           },
         ),
         const SizedBox(height: 8),
@@ -108,7 +110,6 @@ class _AccountRowState extends State<_AccountRow> {
           'Delete account',
           onTap: () async {
             final store = context.readStore;
-            final nav = Navigator.of(context);
             if (!await _confirm(
               context,
               title: 'Delete your account?',
@@ -126,7 +127,6 @@ class _AccountRowState extends State<_AccountRow> {
             }
             HapticFeedback.heavyImpact();
             await store.forgetAccount();
-            nav.pop();
           },
         ),
         const SizedBox(height: 18),
@@ -175,16 +175,40 @@ class _YouTabPageState extends State<YouTabPage> {
   /// ever saw it.
   Timer? _saveName;
 
+  /// Focus on the name field, so leaving it empty can put the name back.
+  final _nameFocus = FocusNode();
+
+  /// Whether the field has been emptied. Your name is never actually cleared:
+  /// it goes next to your share of every bill and into every reminder you
+  /// send, and an empty one sent people " is waiting on ₹500".
+  bool _nameEmpty = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameFocus.addListener(() {
+      if (_nameFocus.hasFocus || _name.text.trim().isNotEmpty) return;
+      // Walked away from an empty field: the last good name comes back.
+      _name.text = context.readStore.profile.name;
+      setState(() => _nameEmpty = false);
+    });
+  }
+
   void _nameChanged(String value) {
     final name = value.trim();
-    context.readStore.updateProfile((p) => p.name = name);
     _saveName?.cancel();
-    if (name.isEmpty) return;
+    if (name.isEmpty) {
+      if (!_nameEmpty) setState(() => _nameEmpty = true);
+      return;
+    }
+    if (_nameEmpty) setState(() => _nameEmpty = false);
+    context.readStore.updateProfile((p) => p.name = name);
     _saveName = Timer(const Duration(milliseconds: 700), () => AuthService.saveProfile(name: name));
   }
 
   @override
   void dispose() {
+    _nameFocus.dispose();
     // Closing the sheet mid-word still saves the word.
     if (_saveName?.isActive ?? false) {
       _saveName!.cancel();
@@ -268,10 +292,17 @@ class _YouTabPageState extends State<YouTabPage> {
               const SizedBox(height: 6),
                 BigField(
                   controller: _name,
+                  focusNode: _nameFocus,
                   hint: 'Your name',
                   capitalization: TextCapitalization.words,
                   onChanged: _nameChanged,
-                  help: const Text('The name people see next to your share of a bill.'),
+                  help: Text(
+                    switch (store.profile.name.trim()) {
+                      _ when !_nameEmpty => 'The name people see next to your share of a bill.',
+                      '' => 'You need a name. It goes next to your share of every bill.',
+                      final kept => 'You need a name. Leave this empty and $kept stays.',
+                    },
+                  ),
                 ),
                 const SizedBox(height: 28),
                 Stacked(
@@ -310,12 +341,31 @@ class _YouTabPageState extends State<YouTabPage> {
                         strokeWidth: 1.8,
                       ),
                     ),
+                    // Always here, for anyone who wants to leave a rating
+                    // without waiting for Mull to ask.
+                    FieldRow(
+                      label: 'Rate Mull',
+                      value: 'It helps friends find it',
+                      onTap: () => InAppReview.instance.openStoreListing(appStoreId: '6814438714'),
+                      trailing: MullIcon(
+                        MullGlyph.chevronRight,
+                        size: 14,
+                        color: c.ink2,
+                        strokeWidth: 1.8,
+                      ),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 30),
                 const Eyebrow('Groups', size: 10.5, tracking: .18),
                 const SizedBox(height: 12),
                 const _AccountRow(),
+                if (Backend.isSignedIn) ...[
+                  const SizedBox(height: 30),
+                  const Eyebrow('Reminders', size: 10.5, tracking: .18),
+                  const SizedBox(height: 12),
+                  const _NudgesCard(),
+                ],
                 const SizedBox(height: 30),
                 const Eyebrow('Appearance', size: 10.5, tracking: .18),
                 const SizedBox(height: 12),
@@ -332,6 +382,75 @@ class _YouTabPageState extends State<YouTabPage> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// The one switch for everything Mull says on its own: rent coming due, money
+/// owed in a group that has gone quiet, and a few getting-started tips in the
+/// first weeks. Notifications caused by people (an expense, a payment, a
+/// reminder from a friend) are not affected; iOS Settings covers those.
+///
+/// App Store guideline 4.5.4 wants a way to opt out inside the app; this is
+/// it. The same setting stops the emails sent to people without notifications.
+class _NudgesCard extends StatefulWidget {
+  const _NudgesCard();
+
+  @override
+  State<_NudgesCard> createState() => _NudgesCardState();
+}
+
+class _NudgesCardState extends State<_NudgesCard> {
+  /// On until the server says otherwise: that is the default it holds too.
+  bool _on = true;
+
+  @override
+  void initState() {
+    super.initState();
+    AuthService.fetchNudges().then((on) {
+      if (on != null && mounted) setState(() => _on = on);
+    });
+  }
+
+  Future<void> _set(bool on) async {
+    HapticFeedback.selectionClick();
+    setState(() => _on = on);
+    if (await AuthService.saveNudges(on)) return;
+    if (!mounted) return;
+    setState(() => _on = !on);
+    Toast.show(context, "Couldn't save that. Check your connection and try again.");
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(22, 18, 18, 20),
+      decoration: BoxDecoration(color: c.quiet, borderRadius: BorderRadius.circular(22)),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Reminders from Mull', style: MullType.cardTitle(c.ink, size: 16)),
+                const SizedBox(height: 5),
+                Text(
+                  'Rent coming due, money you are owed, and a few tips while you set up. '
+                  'One a day at most, in the evening.',
+                  style: MullType.caption(c.ink3),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 16),
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: MullToggle(value: _on, onChanged: _set, semanticLabel: 'Reminders from Mull'),
+          ),
+        ],
+      ),
     );
   }
 }

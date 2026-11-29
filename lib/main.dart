@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:in_app_review/in_app_review.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show AuthState;
 
 import 'data/remote/auth_service.dart';
@@ -26,6 +27,21 @@ Future<void> main() async {
   final store = await MullStore.load();
   // `flutter run --dart-define=MULL_SAMPLE=true` starts with the mockup data.
   if (const bool.fromEnvironment('MULL_SAMPLE') && store.groups.isEmpty) store.loadSample();
+
+  // Starts the few days Mull waits before it may ever ask for a rating.
+  store.reviewAsk.seen(DateTime.now());
+  store.onAskForReview = () {
+    // After the confirm sheet has gone, so Apple's card lands on a calm screen
+    // rather than on top of a closing sheet.
+    Future.delayed(const Duration(milliseconds: 1400), () async {
+      try {
+        final review = InAppReview.instance;
+        if (await review.isAvailable()) await review.requestReview();
+      } catch (_) {
+        // No store on this device (simulator, sideload). Nothing to ask.
+      }
+    });
+  };
 
   await Backend.init();
   ErrorReporter.install();
@@ -187,10 +203,38 @@ class _RootState extends State<_Root> {
   Future<void> _adoptAccount() async {
     if (!mounted || !Backend.isSignedIn) return;
     final store = StoreScope.read(context);
-    if (store.profile.onboarded) return;
+    if (store.profile.onboarded) return _healName(store);
     final account = await AuthService.fetchProfile();
     if (!mounted || account == null || account.name.trim().isEmpty) return;
     store.adoptAccount(name: account.name, upiId: account.upiId);
+  }
+
+  /// The account this launch has already checked has a name on the server.
+  String? _nameCheckedFor;
+
+  /// Puts this phone's name on an account that has none.
+  ///
+  /// Onboarding used to save the name once, at the very end, and never again
+  /// if that one request failed — so there are accounts in use every day with
+  /// an empty name on the server, which everybody else sees as a bare email.
+  /// Once per account per launch: cheap, and it heals them without a prompt.
+  Future<void> _healName(MullStore store) async {
+    final user = Backend.user?.id;
+    final name = store.profile.name.trim();
+    if (user == null || _nameCheckedFor == user) return;
+    _nameCheckedFor = user;
+    final account = await AuthService.fetchProfile();
+    if (account == null) {
+      _nameCheckedFor = null; // offline; try again on the next auth event
+      return;
+    }
+    if (account.name.trim().isNotEmpty) {
+      // The other way round: this phone lost the name, the account kept it.
+      if (name.isEmpty && mounted) store.updateProfile((p) => p.name = account.name.trim());
+      return;
+    }
+    if (name.isEmpty) return; // the root is already asking for one
+    if (!await AuthService.saveProfile(name: name)) _nameCheckedFor = null;
   }
 
   @override
@@ -208,7 +252,11 @@ class _RootState extends State<_Root> {
         onContinue: () => setState(() => _skippedGate = true),
       );
     } else if ((BackendConfig.isConfigured && !Backend.isSignedIn) ||
-        !context.store.profile.onboarded) {
+        !context.store.profile.onboarded ||
+        // Set up, but nameless: an older build let the name be cleared. The
+        // flow opens on its name step for a signed-in account, so this asks
+        // the one question and hands straight back.
+        context.store.profile.name.trim().isEmpty) {
       // One flow covers both, because they are one flow: welcome, sign in, then
       // the three things Mull needs to know about you. It works out for itself
       // where to start, so a sign-out drops a returning user at the code step

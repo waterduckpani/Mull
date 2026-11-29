@@ -1076,7 +1076,7 @@ Future<void> remindMember(
       'Hey $name, ${inr(amount)} for ${group.title} when you get a chance.',
       if (store.profile.upiId != null) 'My UPI is ${store.profile.upiId}.',
     ].join(' ');
-    final sent = await shareOnWhatsApp(message, phone: member.phone);
+    final sent = await shareOnWhatsApp(store.forOffMull(message), phone: member.phone);
     if (!context.mounted) return;
     if (sent && standing != null) store.markNudged(standing);
     Toast.show(context, sent ? '$name is not on Mull — sent on WhatsApp' : "Couldn't open WhatsApp");

@@ -247,6 +247,12 @@ class GroupsSync {
   /// downloaded again because somebody added a chai to the Goa trip.
   Future<bool> _pullOnce() async {
     if (!_live) return false;
+    // Whose groups these are. A pull still in flight when somebody signs out
+    // used to finish after the phone had forgotten the account and write its
+    // groups straight back into mull.json, for the next person to sign in on
+    // this phone to see. Checked again before anything is written.
+    final pulledFor = Backend.user?.id;
+    bool stillTheirs() => pulledFor != null && Backend.user?.id == pulledFor;
     final extended = await _hasExtendedSchema();
     final settlementExtras = await _hasSettlementExtras();
     // Not knowing the schema is not knowing what to ask for. The ledger on
@@ -260,6 +266,7 @@ class GroupsSync {
         // A project without the revisions migration: fetch everything, the
         // way every pull used to.
         final groups = await _fetch(null, extended: extended, settlementExtras: settlementExtras);
+        if (!stillTheirs()) return false;
         _store.replaceGroups(groups, keepLocalSchedules: !extended);
         return true;
       }
@@ -290,6 +297,7 @@ class GroupsSync {
       for (final g in groups) {
         g.serverRev = revs[g.id];
       }
+      if (!stillTheirs()) return false;
       _store.replaceGroups(groups, keepLocalSchedules: !extended, present: revs.keys.toList());
       return true;
     } catch (e) {
@@ -367,6 +375,14 @@ class GroupsSync {
   /// Mumbai was dated the day before.
   static DateTime _instant(Object? v) => DateTime.parse(v as String).toLocal();
 
+  /// An enum off the wire, or [fallback] for a value this build does not know.
+  ///
+  /// `byName` throws on anything new, and one throw fails the whole pull — so
+  /// a single row written by a newer build (a new role, a new frequency)
+  /// stopped every group on this phone from syncing at all.
+  static T _named<T extends Enum>(List<T> values, Object? wire, T fallback) =>
+      values.asNameMap()[wire] ?? fallback;
+
   Group _group(Map<String, dynamic> row, String? myUserId) {
     final members = [
       for (final m in (row['members'] as List? ?? const []))
@@ -395,7 +411,7 @@ class GroupsSync {
             email: m['email'] as String?,
             phone: m['phone'] as String?,
             userId: m['user_id'] as String?,
-            role: MemberRole.values.byName(m['role'] as String? ?? 'member'),
+            role: _named(MemberRole.values, m['role'], MemberRole.member),
             removed: m['removed_at'] != null,
           );
         }(),
@@ -414,7 +430,7 @@ class GroupsSync {
             for (final s in (e['expense_shares'] as List? ?? const []))
               s['member_id'] as String: (s['amount'] as num).toInt(),
           },
-          method: SplitMethod.values.byName(e['method'] as String? ?? 'equal'),
+          method: _named(SplitMethod.values, e['method'], SplitMethod.equal),
           recurringId: e['recurring_id'] as String?,
           note: e['note'] as String?,
           // Only a key of the shape this app writes; see [Receipts.isKey].
@@ -439,8 +455,8 @@ class GroupsSync {
             for (final s in (r['recurring_shares'] as List? ?? const []))
               s['member_id'] as String: (s['amount'] as num).toInt(),
           },
-          method: SplitMethod.values.byName(r['method'] as String? ?? 'equal'),
-          frequency: Frequency.values.byName(r['frequency'] as String? ?? 'monthly'),
+          method: _named(SplitMethod.values, r['method'], SplitMethod.equal),
+          frequency: _named(Frequency.values, r['frequency'], Frequency.monthly),
           nextDue: DateTime.parse(r['next_due'] as String),
           endsOn: r['ends_on'] == null ? null : DateTime.parse(r['ends_on'] as String),
           paused: r['paused'] as bool? ?? false,
@@ -461,7 +477,7 @@ class GroupsSync {
           fromId: s['from_member_id'] as String,
           toId: s['to_member_id'] as String,
           amount: (s['amount'] as num).toInt(),
-          status: SettlementStatus.values.byName(s['status'] as String? ?? 'pending'),
+          status: _named(SettlementStatus.values, s['status'], SettlementStatus.pending),
           utr: s['utr'] as String?,
           offset: s['is_offset'] as bool? ?? false,
           date: _instant(s['claimed_at']),
@@ -473,7 +489,7 @@ class GroupsSync {
     return Group(
       id: row['id'] as String,
       name: row['name'] as String? ?? '',
-      kind: GroupKind.values.byName(row['kind'] as String? ?? 'group'),
+      kind: _named(GroupKind.values, row['kind'], GroupKind.group),
       icon: row['icon'] as String?,
       members: members,
       expenses: expenses,

@@ -51,6 +51,26 @@ void main() {
     expect(onTab(find.text('Friends')), findsNothing, reason: 'Friends lives on People now');
   });
 
+  youTest('your name cannot be cleared', (t) async {
+    final store = await openYouTab(t);
+    final field = onTab(find.byType(TextField)).first;
+    await t.enterText(field, '');
+    await t.pump();
+    expect(store.profile.name, 'Bharat', reason: 'an empty field never empties the profile');
+    expect(onTab(find.textContaining('You need a name')), findsOneWidget);
+
+    await t.enterText(field, 'Bharat K');
+    await t.pump();
+    expect(store.profile.name, 'Bharat K');
+
+    // Emptied, then walked away from: the last good name comes back.
+    await t.enterText(field, '');
+    await t.pump();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await t.pump();
+    expect(t.widget<TextField>(field).controller!.text, 'Bharat K');
+  });
+
   youTest('appearance is picked here', (t) async {
     final store = await openYouTab(t);
     await t.scrollUntilVisible(onTab(find.text('Light')), 200, scrollable: onTab(find.byType(Scrollable)).first);

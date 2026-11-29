@@ -55,6 +55,12 @@ object PushChannel {
                 "token" -> result.success(token?.let { mapOf("token" to it, "environment" to ENVIRONMENT) })
                 // Launchers badge from the notifications themselves.
                 "setBadge" -> result.success(null)
+                // The inbox was opened: the notifications in the shade are the
+                // same notices, now read.
+                "clearDelivered" -> {
+                    activity.getSystemService(NotificationManager::class.java)?.cancelAll()
+                    result.success(null)
+                }
                 "takeOpened" -> {
                     result.success(opened)
                     opened = null

@@ -34,9 +34,10 @@ enum _Step { welcome, email, code, name, upi, ready }
 /// count: one is a statement, the other is already past the finish line.
 const _counted = [_Step.email, _Step.code, _Step.name, _Step.upi];
 
-/// How long to make someone wait before asking for another code. Long enough
-/// that a slow inbox gets a chance, short enough not to feel punished.
-const _resendCooldown = Duration(seconds: 30);
+/// How long to make someone wait before asking for another code. Supabase
+/// refuses a second code to the same address inside a minute, so anything
+/// shorter offered a button that could only fail.
+const _resendCooldown = Duration(seconds: 60);
 
 class OnboardingFlow extends StatefulWidget {
   const OnboardingFlow({super.key});
@@ -69,9 +70,18 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
   Timer? _resendTimer;
   int _resendIn = 0;
 
-  /// Someone signing back in after a sign-out. They keep their name, so the
-  /// flow is only the two sign-in steps and the root takes over after.
-  late final bool _returning = context.readStore.profile.onboarded;
+  /// Someone signing back in after a sign-out: only the copy and Back depend
+  /// on it.
+  ///
+  /// Read live, never captured. Signing out announces itself before the app
+  /// has forgotten the account, so this flow is built while the store still
+  /// says "onboarded" and is cleared a moment later. Captured, it stayed true
+  /// — and after deleting an account, signing up again with a fresh one
+  /// waited for a takeover that never came: the code was accepted, the screen
+  /// stayed put, and every retry of the spent code said it didn't work.
+  /// Where to go after the code is decided by the account itself; see
+  /// [_verify].
+  bool get _returning => context.readStore.profile.onboarded;
 
   /// A build with no Supabase keys has no account to make, so there is nothing
   /// to ask for an email address about. Without this the two sign-in steps are
@@ -85,7 +95,15 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
   bool get _review => AuthService.isReview(_email.text);
 
   /// Where this flow starts, which is the one step Back may leave the app from.
-  late final _Step _first = _returning ? (_localOnly ? _Step.name : _Step.email) : _Step.welcome;
+  ///
+  /// Already signed in means the code step is behind them: someone who quit
+  /// between the code and the end of setup picks up at their name instead of
+  /// being sent round the email and a fresh code again.
+  late final _Step _first = switch (null) {
+    _ when !_localOnly && Backend.isSignedIn => _Step.name,
+    _ when _returning => _localOnly ? _Step.name : _Step.email,
+    _ => _Step.welcome,
+  };
 
   @override
   void initState() {
@@ -111,9 +129,15 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
     super.dispose();
   }
 
+  /// The last code sent off for checking. A refused code stays in the field
+  /// (selected), and without this the listener would fire again on the
+  /// selection change and send the same wrong code round and round.
+  String? _lastTried;
+
   void _autoVerify() {
     if (_step != _Step.code || _busy || _review) return;
-    if (_code.text.replaceAll(RegExp(r'\D'), '').length == 6) _verify();
+    final digits = _code.text.replaceAll(RegExp(r'\D'), '');
+    if (digits.length == 6 && digits != _lastTried) _verify();
   }
 
   void _goTo(_Step step, {FocusNode? focus}) {
@@ -158,6 +182,7 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
     if (!_review) _startCooldown();
     if (resend) {
       HapticFeedback.lightImpact();
+      _lastTried = null;
       _code.clear();
     } else {
       _goTo(_Step.code, focus: _codeFocus);
@@ -165,6 +190,7 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
   }
 
   Future<void> _verify() async {
+    _lastTried = _code.text.replaceAll(RegExp(r'\D'), '');
     setState(() {
       _busy = true;
       _error = null;
@@ -176,24 +202,20 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
       setState(() {
         _busy = false;
         _error = result.error;
-        _code.clear();
       });
+      // Selected rather than wiped: typing replaces it in one go, and a single
+      // mistyped digit can still be fixed without retyping all six.
+      _code.selection = TextSelection(baseOffset: 0, extentOffset: _code.text.length);
       _codeFocus.requestFocus();
       return;
     }
     HapticFeedback.mediumImpact();
-    // This install already knew them, so the root replaces the whole flow with
-    // the app the moment the session lands. Nothing more to do here.
-    if (_returning) {
-      setState(() => _busy = false);
-      return;
-    }
 
-    // This install did not — but the account might have. A reinstall, a second
-    // phone or a "start over" all arrive here looking exactly like a new
-    // signup, and the only thing that can tell the difference is the profile
-    // row. Stay busy across the round trip: a button that flicks back to
-    // "Continue" and then vanishes reads as a glitch.
+    // Whether this is somebody Mull already knows is the account's to say,
+    // not this install's. A sign-back-in, a reinstall, a second phone and a
+    // brand new account after a deletion all arrive here, and only the
+    // profile row tells them apart. Stay busy across the round trip: a button
+    // that flicks back to "Continue" and then vanishes reads as a glitch.
     final account = await AuthService.fetchProfile();
     if (!mounted) return;
     if (account != null && account.name.trim().isNotEmpty) {
@@ -224,6 +246,21 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
     unawaited(AuthService.saveProfile(name: name, upiId: upi));
     HapticFeedback.heavyImpact();
     _goTo(_Step.ready);
+  }
+
+  /// The name goes up the moment it is given, not at the end of setup.
+  ///
+  /// The account row exists from the moment the code is accepted, with an
+  /// empty name, and saving only at the last step left everyone who stopped
+  /// at the UPI screen — or saved on a bad signal — nameless on the server for
+  /// good, which is how people with no name ended up in other people's
+  /// friend lists. The root retries anything that does not land.
+  void _nameDone() {
+    final name = _name.text.trim();
+    if (name.isEmpty) return;
+    context.readStore.updateProfile((p) => p.name = name);
+    unawaited(AuthService.saveProfile(name: name));
+    _goTo(_Step.upi, focus: _upiFocus);
   }
 
   /// Someone already on Mull. A request, the same one the Friends screen
@@ -328,7 +365,7 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
       size: 28,
       capitalization: TextCapitalization.words,
       textInputAction: TextInputAction.next,
-      onSubmitted: (_) => _canAdvance ? _goTo(_Step.upi, focus: _upiFocus) : null,
+      onSubmitted: (_) => _canAdvance ? _nameDone() : null,
     ),
     _Step.upi => BigField(
       controller: _upi,
@@ -367,7 +404,7 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
     ),
     _Step.email => (_busy ? 'Sending' : 'Send me a code', _busy ? null : _sendCode),
     _Step.code => (_busy ? 'Checking' : 'Continue', _busy ? null : _verify),
-    _Step.name => ('Continue', () => _goTo(_Step.upi, focus: _upiFocus)),
+    _Step.name => ('Continue', _nameDone),
     _Step.upi => (_upi.text.trim().isEmpty ? 'Skip for now' : 'Continue', _finish),
     _Step.ready => ('Add a friend on Mull', _addFriend),
   };

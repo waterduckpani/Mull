@@ -50,7 +50,8 @@ class AuthService {
       await Backend.client.auth.signInWithOtp(email: address, shouldCreateUser: true);
       return const AuthResult.ok();
     } on AuthException catch (e) {
-      return AuthResult.failed(_friendly(e));
+      debugPrint('mull: sendCode refused (${e.statusCode} ${e.code} ${e.message})');
+      return AuthResult.failed(sendError(e));
     } catch (e) {
       debugPrint('mull: sendCode failed ($e)');
       return const AuthResult.failed(_offline);
@@ -72,7 +73,9 @@ class AuthService {
       // rather than telling them a perfectly good code is wrong.
       try {
         await Backend.client.auth.verifyOTP(email: address, token: digits, type: OtpType.email);
-      } on AuthException {
+      } on AuthException catch (e) {
+        // Rate limited is not "wrong type": a second call only digs deeper.
+        if (_rateLimited(e)) rethrow;
         await Backend.client.auth.verifyOTP(email: address, token: digits, type: OtpType.signup);
       }
       // Seats are claimed by GroupsSync, not here. A successful verify makes a
@@ -81,7 +84,8 @@ class AuthService {
       // precede it — the seat would land after the data it should have been in.
       return const AuthResult.ok();
     } on AuthException catch (e) {
-      return AuthResult.failed(_friendly(e));
+      debugPrint('mull: verify refused (${e.statusCode} ${e.code} ${e.message})');
+      return AuthResult.failed(verifyError(e));
     } catch (e) {
       debugPrint('mull: verify failed ($e)');
       return const AuthResult.failed(_offline);
@@ -189,16 +193,52 @@ class AuthService {
   }
 
   /// Keeps the profile row in step with what the user has told the app.
-  static Future<void> saveProfile({String? name, String? upiId}) async {
+  ///
+  /// An empty name is never sent: an account without a name shows up in other
+  /// people's lists as a bare email, and reminders go out as " is waiting".
+  /// False when it did not land, so a caller can try again.
+  static Future<bool> saveProfile({String? name, String? upiId}) async {
     final id = Backend.user?.id;
-    if (id == null) return;
+    if (id == null) return false;
+    final cleanName = name?.trim();
+    final fields = {
+      if (cleanName != null && cleanName.isNotEmpty) 'name': cleanName,
+      if (upiId != null) 'upi_id': upiId.trim().isEmpty ? null : upiId.trim(),
+    };
+    if (fields.isEmpty) return true;
     try {
-      await Backend.client.from('profiles').update({
-        if (name != null) 'name': name.trim(),
-        if (upiId != null) 'upi_id': upiId.trim().isEmpty ? null : upiId.trim(),
-      }).eq('id', id);
+      await Backend.client.from('profiles').update(fields).eq('id', id);
+      return true;
     } catch (e) {
       debugPrint('mull: saveProfile failed ($e)');
+      return false;
+    }
+  }
+
+  /// Whether Mull may send its own reminders (rent due, money owed in a quiet
+  /// group, getting-started tips): `profiles.nudges`, which the server's
+  /// run_nudges() checks every evening. Null when it could not be read.
+  static Future<bool?> fetchNudges() async {
+    final id = Backend.user?.id;
+    if (id == null) return null;
+    try {
+      final row = await Backend.client.from('profiles').select('nudges').eq('id', id).maybeSingle();
+      return row?['nudges'] as bool?;
+    } catch (e) {
+      debugPrint('mull: fetchNudges failed ($e)');
+      return null;
+    }
+  }
+
+  static Future<bool> saveNudges(bool on) async {
+    final id = Backend.user?.id;
+    if (id == null) return false;
+    try {
+      await Backend.client.from('profiles').update({'nudges': on}).eq('id', id);
+      return true;
+    } catch (e) {
+      debugPrint('mull: saveNudges failed ($e)');
+      return false;
     }
   }
 
@@ -209,17 +249,44 @@ class AuthService {
 
   static bool _looksLikeEmail(String value) => _email.hasMatch(value);
 
-  /// Supabase's messages are written for developers.
-  static String _friendly(AuthException e) {
+  /// What went wrong asking for a code, in words for people.
+  ///
+  /// Kept apart from [verifyError] on purpose. They used to share one mapper
+  /// that turned anything containing "invalid" into "that code didn't work" —
+  /// and Supabase refuses a bad address with "Email address … is invalid", so
+  /// a typo in the email was reported as a wrong code, on the email screen.
+  @visibleForTesting
+  static String sendError(AuthException e) {
     final message = e.message.toLowerCase();
-    // Supabase says "Token has expired or is invalid" for both, and a resend
-    // retires every earlier code, so the usual cause is an older email.
-    if (message.contains('expired') || message.contains('invalid')) {
-      return "That code didn't work. Use the one in the newest email, or send a new one.";
+    final code = e.code ?? '';
+    if (code == 'email_address_invalid' ||
+        code == 'validation_failed' ||
+        (message.contains('email') && (message.contains('invalid') || message.contains('validate')))) {
+      return "That email address doesn't work. Check it for typos.";
     }
-    if (message.contains('rate') || message.contains('too many')) {
+    // The per-address gap between codes: "you can only request this after
+    // 42 seconds". Say the number rather than a vague "later".
+    final wait = RegExp(r'after (\d+) seconds?').firstMatch(message);
+    if (wait != null) return 'Wait ${wait.group(1)} seconds, then send another code.';
+    if (code.startsWith('over_') || message.contains('rate limit') || e.statusCode == '429') {
+      return 'Too many codes sent. Give it a few minutes.';
+    }
+    if (code == 'signup_disabled') return 'New accounts are paused right now. Try again later.';
+    return "Couldn't send a code. Try again.";
+  }
+
+  /// What went wrong checking a code.
+  @visibleForTesting
+  static String verifyError(AuthException e) {
+    final message = e.message.toLowerCase();
+    if (e.statusCode == '429' || (e.code ?? '').startsWith('over_') || message.contains('rate limit')) {
       return 'Too many tries. Give it a minute.';
     }
-    return e.message;
+    // Supabase says "Token has expired or is invalid" for both, and a resend
+    // retires every earlier code, so the usual cause is an older email.
+    return "That code didn't work. Use the one in the newest email, or send a new one.";
   }
+
+  static bool _rateLimited(AuthException e) =>
+      e.statusCode == '429' || (e.code ?? '').startsWith('over_');
 }

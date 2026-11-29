@@ -97,8 +97,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       // `refresh()` only re-reads the clock. Coming back from the background is
       // also the single most likely moment for the screen to be stale — the
       // socket was suspended and the other person has been adding things — so
-      // ask the server outright.
-      unawaited(_store?.pullNow());
+      // the server is asked outright: by [_announceAutoAdded] below, which
+      // pulls before anything else. Pulling here as well asked twice.
       // Whatever arrived while the socket was suspended is in the inbox but
       // not in memory, and the badge is what tells anyone to go and look.
       unawaited(_inbox?.refresh());

@@ -45,6 +45,11 @@ final class PushChannel {
       case "setBadge":
         Self.setBadge((call.arguments as? Int) ?? 0)
         result(nil)
+      case "clearDelivered":
+        // The inbox was opened: what is in Notification Center is the same
+        // notices, now read. They used to stay until swiped one by one.
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        result(nil)
       case "takeOpened":
         result(self.opened)
         self.opened = nil

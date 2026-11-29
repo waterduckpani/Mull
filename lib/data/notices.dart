@@ -59,6 +59,7 @@ class NoticesInbox extends ChangeNotifier {
       } else {
         _loadedFor = null;
         _all.clear();
+        _readHere.clear();
         notifyListeners();
       }
     });
@@ -103,35 +104,64 @@ class NoticesInbox extends ChangeNotifier {
     _loading = true;
     final fetched = await NoticesService.list();
     _loading = false;
+    // No answer is not an empty inbox. Keep what is here.
+    if (fetched == null) {
+      notifyListeners();
+      return;
+    }
     _all
       ..clear()
-      ..addAll(fetched);
+      ..addAll(keepReadHere(fetched, _readHere));
     notifyListeners();
   }
 
-  /// Called when the inbox is opened. Marks what is on screen as seen — both
-  /// here and on the server, so the badge does not come back on the next pull
-  /// or on the other device.
+  /// Notices this phone has marked read, until the server says so too.
+  ///
+  /// Opening the inbox marks everything read and asks for a fresh copy at the
+  /// same moment, and the copy often came back before the mark had landed —
+  /// stale, every notice unread, and it replaced the list. The dot came back,
+  /// and the bell took a second tap to clear.
+  final Map<String, DateTime> _readHere = {};
+
+  /// [fetched], with anything read on this phone shown read even if the
+  /// server has not caught up.
+  @visibleForTesting
+  static List<Notified> keepReadHere(List<Notified> fetched, Map<String, DateTime> readHere) => [
+    for (final n in fetched)
+      if (n.unread && readHere[n.id] != null) n.markedRead(readHere[n.id]!) else n,
+  ];
+
+  /// The inbox was opened: everything in it is seen, including whatever the
+  /// fresh fetch brings in, and the notifications sitting in the phone's
+  /// notification centre go too — they are the same things, already read.
+  Future<void> opened() async {
+    unawaited(PushService.clearDelivered());
+    await markAllRead();
+    await refresh();
+    await markAllRead();
+  }
+
+  /// Marks what is on screen as seen — both here and on the server, so the
+  /// badge does not come back on the next pull or on the other device.
   Future<void> markAllRead() async {
-    final ids = [for (final n in _all) if (n.unread) n.id];
+    final fresh = [for (final n in _all) if (n.unread) n.id];
+    // Plus any earlier mark that never reached the server.
+    final ids = {...fresh, ..._readHere.keys}.toList();
     if (ids.isEmpty) return;
     final at = DateTime.now();
+    for (final id in fresh) {
+      _readHere[id] = at;
+    }
     for (var i = 0; i < _all.length; i++) {
-      if (_all[i].unread) {
-        _all[i] = Notified(
-          id: _all[i].id,
-          kind: _all[i].kind,
-          title: _all[i].title,
-          body: _all[i].body,
-          at: _all[i].at,
-          groupId: _all[i].groupId,
-          amount: _all[i].amount,
-          readAt: at,
-        );
-      }
+      if (_all[i].unread) _all[i] = _all[i].markedRead(at);
     }
     notifyListeners();
-    await NoticesService.markRead(ids);
+    // Kept in [_readHere] if this fails, so the next open sends it again.
+    if (await NoticesService.markRead(ids)) {
+      for (final id in ids) {
+        _readHere.remove(id);
+      }
+    }
   }
 
   @override

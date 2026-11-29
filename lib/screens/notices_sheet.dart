@@ -32,8 +32,7 @@ Future<void> showNoticesSheet(BuildContext context, {NavigatorState? into}) asyn
   final inbox = context.readNotices;
   // Opening it is what marks it seen. A separate "mark all read" button is a
   // second thing to do about something you have already done.
-  unawaited(inbox?.markAllRead());
-  unawaited(inbox?.refresh());
+  unawaited(inbox?.opened());
 
   // The sheet answers with a group rather than navigating itself. Its own
   // context dies with it, and a route pushed from a dead context lands on the
@@ -44,7 +43,17 @@ Future<void> showNoticesSheet(BuildContext context, {NavigatorState? into}) asyn
     builder: (_) => const _NoticesSheet(),
   );
   if (groupId == null || !context.mounted) return;
-  if (context.readStore.groupById(groupId) == null) return;
+  final store = context.readStore;
+  // A notice can arrive before the group it is about has synced to this
+  // phone, and the tap used to do nothing at all. Ask the server first.
+  if (store.groupById(groupId) == null) {
+    await store.pullNow().timeout(const Duration(seconds: 6), onTimeout: () {});
+    if (!context.mounted) return;
+    if (store.groupById(groupId) == null) {
+      Toast.show(context, "That group isn't on this phone. You may have left it.");
+      return;
+    }
+  }
   await (into ?? Navigator.of(context)).push(
     CupertinoPageRoute(builder: (_) => GroupScreen(groupId: groupId)),
   );
@@ -209,4 +218,5 @@ MullGlyph _glyph(NoticeKind kind) => switch (kind) {
   NoticeKind.settlementClaimed => MullGlyph.arrowUpRight,
   NoticeKind.nettedOff => MullGlyph.repeat,
   NoticeKind.receiptRequested || NoticeKind.receiptAdded => MullGlyph.more,
+  NoticeKind.nudge => MullGlyph.bell,
 };

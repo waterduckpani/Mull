@@ -537,7 +537,7 @@ Future<void> nudgePerson(BuildContext context, Standing standing) async {
 
   final userId = standing.member.userId;
   if (userId == null) {
-    final sent = await shareOnWhatsApp(message, phone: standing.member.phone);
+    final sent = await shareOnWhatsApp(store.forOffMull(message), phone: standing.member.phone);
     if (!context.mounted) return;
     if (sent) {
       store.markNudged(standing);

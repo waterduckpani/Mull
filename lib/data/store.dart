@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core/dates.dart';
+import '../core/links.dart';
 import '../core/money.dart';
+import '../core/review_ask.dart';
 import '../core/split.dart';
 import 'models.dart';
 
@@ -59,6 +61,15 @@ class MullStore extends ChangeNotifier {
   /// ledger and must stay silent, or every device would announce everyone
   /// else's work back to them.
   void Function(Notice notice)? onNotice;
+
+  /// Shows Apple's rating card. Set in `main`; null in tests. Only ever called
+  /// when [reviewAsk] says the moment is right.
+  void Function()? onAskForReview;
+
+  /// When this phone last asked for a rating, and how often. The phone's, not
+  /// the account's: like the theme, it survives signing out, because Apple
+  /// rations the card per device.
+  ReviewAsk reviewAsk = ReviewAsk();
 
   /// What to call a member *in a sentence somebody else will read*.
   ///
@@ -416,6 +427,7 @@ class MullStore extends ChangeNotifier {
       ]);
     }
     _adoptLegacyRepeats(j);
+    reviewAsk = ReviewAsk.fromJson((j['reviewAsk'] as Map?)?.cast());
   }
 
   /// Turns the old `repeatsMonthly` flag into a real schedule.
@@ -468,6 +480,7 @@ class MullStore extends ChangeNotifier {
     'groups': groups.map((e) => e.toJson()).toList(),
     'pendingGroupDeletes': pendingGroupDeletes.toList(),
     'seenOffsets': seenOffsets.toList(),
+    'reviewAsk': reviewAsk.toJson(),
   };
 
   void _commit() {
@@ -1560,6 +1573,8 @@ class MullStore extends ChangeNotifier {
     );
     group.settlements.add(settlement);
     _commitGroup(group);
+    // Money you were owed, recorded by you: the same moment as confirming it.
+    if (toId == me) _goodMoment();
     // Settling is between two people even in a group of eight, so this goes to
     // the other end of the payment and stops there. The group does not need to
     // know, and telling it would turn every transfer into a public notice.
@@ -1910,6 +1925,14 @@ class MullStore extends ChangeNotifier {
     return total;
   }
 
+  /// Money you were owed has just arrived. The only moment Mull asks for a
+  /// rating, and [ReviewAsk] decides whether this is the one.
+  void _goodMoment() {
+    if (!reviewAsk.goodMoment(now())) return;
+    _save();
+    onAskForReview?.call();
+  }
+
   void confirmSettlement(Group group, Settlement settlement) {
     // Twice is a double tap, or a card still on screen after it was handled.
     // It used to send the payer the same notification each time.
@@ -1918,6 +1941,7 @@ class MullStore extends ChangeNotifier {
       ..status = SettlementStatus.confirmed
       ..confirmedAt = now();
     _commitGroup(group);
+    _goodMoment();
     final payer = group.memberById(settlement.fromId);
     if (payer == null) return;
     _tell(
@@ -2162,6 +2186,13 @@ class MullStore extends ChangeNotifier {
   ///
   /// The amount is the netted one, so it can never ask for money you are
   /// holding half of yourself.
+  /// The line a WhatsApp message to someone off Mull ends with. Every one of
+  /// those messages already says "split on Mull"; this makes the name a link.
+  static const offMullLine = 'I keep our splits on Mull: ${MullLinks.fromReminder}';
+
+  /// [message], for someone with no Mull account to read it in.
+  String forOffMull(String message) => '$message\n\n$offMullLine';
+
   String nudgeMessage(Standing standing) {
     final where = standing.groups.length == 1
         ? ' for ${standing.groups.first.title}'
@@ -2320,7 +2351,9 @@ class MullStore extends ChangeNotifier {
     }
     lines
       ..add('')
-      ..add('Total spent: ${inr(group.total)}');
+      ..add('Total spent: ${inr(group.total)}')
+      ..add('')
+      ..add('See it on Mull: ${MullLinks.fromReminder}');
     return lines.join('\n');
   }
 
@@ -2603,6 +2636,11 @@ enum NoticeKind {
   addedToGroup,
   receiptRequested,
   receiptAdded,
+
+  /// From Mull itself, on a timer: rent due, money owed in a quiet group, a
+  /// group nobody has joined. Written by the server (run_nudges), never sent
+  /// from a phone.
+  nudge,
 }
 
 extension NoticeKindWire on NoticeKind {
@@ -2620,6 +2658,7 @@ extension NoticeKindWire on NoticeKind {
     NoticeKind.addedToGroup => 'added_to_group',
     NoticeKind.receiptRequested => 'receipt_requested',
     NoticeKind.receiptAdded => 'receipt_added',
+    NoticeKind.nudge => 'nudge',
   };
 
   static NoticeKind read(String? value) => switch (value) {
@@ -2634,6 +2673,7 @@ extension NoticeKindWire on NoticeKind {
     'reminder' => NoticeKind.reminder,
     'receipt_requested' => NoticeKind.receiptRequested,
     'receipt_added' => NoticeKind.receiptAdded,
+    'nudge' => NoticeKind.nudge,
     _ => NoticeKind.addedToGroup,
   };
 }

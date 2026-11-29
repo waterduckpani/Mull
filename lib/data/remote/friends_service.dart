@@ -132,12 +132,20 @@ class FriendsService {
         final byState = rank(a).compareTo(rank(b));
         return byState != 0 ? byState : a.label.toLowerCase().compareTo(b.label.toLowerCase());
       });
+      _lastFriends = (me, friends);
       return friends;
     } catch (e) {
       debugPrint('mull: friends list failed ($e)');
-      return const [];
+      // A failed fetch is not "no friends". Answering [] emptied the People
+      // tab and the new-group picker on every weak signal, as if everybody
+      // had been removed. The last answer for this account stands instead.
+      return _lastFriends?.$1 == me ? _lastFriends!.$2 : const [];
     }
   }
+
+  /// The last list that came back, and whose it was.
+  static (String, List<Friend>)? _lastFriends;
+  static (String, List<({String userId, String name})>)? _lastBlocked;
 
   /// Sends a request to an address, whether or not anyone is behind it.
   ///
@@ -232,15 +240,18 @@ class FriendsService {
 
   /// Everyone you have blocked, newest first.
   static Future<List<({String userId, String name})>> blocked() async {
+    final me = Backend.user?.id;
     try {
       final rows = await Backend.client.rpc('my_blocks');
-      return [
+      final list = [
         for (final row in rows as List)
           (userId: (row as Map)['user_id'] as String, name: row['name'] as String? ?? 'Someone'),
       ];
+      if (me != null) _lastBlocked = (me, list);
+      return list;
     } catch (e) {
       debugPrint('mull: my_blocks failed ($e)');
-      return const [];
+      return _lastBlocked != null && _lastBlocked!.$1 == me ? _lastBlocked!.$2 : const [];
     }
   }
 

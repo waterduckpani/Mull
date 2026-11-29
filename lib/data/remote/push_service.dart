@@ -93,6 +93,11 @@ class PushService {
   /// The number on the app icon: unread notices.
   static Future<void> setBadge(int count) => _invoke<void>('setBadge', count);
 
+  /// Takes Mull's notifications out of the notification centre. Called when
+  /// the inbox opens: they are the same notices, now read, and they used to
+  /// sit there until swiped away one by one.
+  static Future<void> clearDelivered() => _invoke<void>('clearDelivered');
+
   static Future<void> _sendToServer() async {
     final token = _token;
     if (token == null || !Backend.isSignedIn) return;

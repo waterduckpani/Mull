@@ -11,9 +11,18 @@ class MullLinks {
   static final terms = Uri.parse('$site/terms.html');
   static final support = Uri.parse('$site/support.html');
 
-  /// Where an invite sends people. The site until the App Store listing is
-  /// live; swap in the apps.apple.com link the day it is.
-  static const download = site;
+  /// Where an invite sends people: straight to the App Store, not the site,
+  /// so it is one tap to Get. `ct=app-invite` is an App Store Connect campaign
+  /// token, so installs from invites show up on their own line under
+  /// App Analytics → Sources, next to the Instagram ads (`ct=meta-…`).
+  /// Android is a closed test, so there is no Play link to send yet.
+  static const download =
+      'https://apps.apple.com/app/apple-store/id6814438714?pt=129470064&ct=app-invite&mt=8';
+
+  /// The same, on WhatsApp reminders and summaries sent to people who are not
+  /// on Mull: its own campaign, so those installs can be told apart.
+  static const fromReminder =
+      'https://apps.apple.com/app/apple-store/id6814438714?pt=129470064&ct=reminder&mt=8';
 
   /// In Safari's in-app sheet, so reading the policy does not leave Mull.
   static Future<void> open(Uri page) async {
