@@ -340,37 +340,62 @@ class _Step extends StatelessWidget {
 }
 
 /// Cashes one player out mid-game: count their stack now.
-Future<void> showCountOne(BuildContext context, Group group, PokerGame game, Member m) {
-  final store = context.readStore;
-  final field = TextEditingController();
-  return showMullSheet<void>(
-    context,
-    fitContent: true,
-    builder: (sheet) => Padding(
+Future<void> showCountOne(BuildContext context, Group group, PokerGame game, Member m) => showMullSheet<void>(
+  context,
+  fitContent: true,
+  builder: (_) => _CountOneSheet(group: group, game: game, member: m),
+);
+
+/// Owns its field, so the field lives exactly as long as the sheet does,
+/// closing animation included.
+class _CountOneSheet extends StatefulWidget {
+  const _CountOneSheet({required this.group, required this.game, required this.member});
+
+  final Group group;
+  final PokerGame game;
+  final Member member;
+
+  @override
+  State<_CountOneSheet> createState() => _CountOneSheetState();
+}
+
+class _CountOneSheetState extends State<_CountOneSheet> {
+  final _field = TextEditingController();
+
+  @override
+  void dispose() {
+    _field.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.store;
+    return Padding(
       padding: const EdgeInsets.only(bottom: 24),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SheetHeader('Cash out ${store.shortName(m)}'),
+          SheetHeader('Cash out ${store.shortName(widget.member)}'),
           Padding(
             padding: const EdgeInsets.fromLTRB(30, 12, 30, 24),
-            child: BigField(controller: field, numeric: true, hint: 'chips', autofocus: true),
+            child: BigField(controller: _field, numeric: true, hint: 'chips', autofocus: true),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: PillButton(
               'Save',
               onTap: () {
-                final chips = int.tryParse(field.text.replaceAll(RegExp(r'[^0-9]'), ''));
+                final chips = int.tryParse(_field.text.replaceAll(RegExp(r'[^0-9]'), ''));
                 if (chips == null) return;
-                store.countStack(group, game, m.id, chips);
-                Navigator.of(sheet).pop();
+                store.countStack(widget.group, widget.game, widget.member.id, chips);
+                Navigator.of(context).pop();
               },
             ),
           ),
         ],
       ),
-    ),
-  ).whenComplete(field.dispose);
+    );
+  }
 }

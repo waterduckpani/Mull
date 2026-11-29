@@ -179,6 +179,33 @@ void main() {
     expect(find.text('575'), findsOneWidget);
   });
 
+  flowTest('cashing out mid-game counts one stack and closes cleanly', (t) async {
+    final game = store.startGame(g, players: [me.id, rohan.id]);
+    await openGame(t, game);
+    await t.tap(find.text('Rohan'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Cash out now'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).last, '650');
+    await t.tap(find.text('Save'));
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull, reason: 'the field outlives the closing sheet');
+    expect(g.cashOutsFor(game.id).single.chips, 650);
+  });
+
+  flowTest('a new player can sit down mid-game', (t) async {
+    final game = store.startGame(g, players: [me.id, rohan.id]);
+    await openGame(t, game);
+    await t.tap(find.text('Add player'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).last, 'Neel');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    final neel = g.members.firstWhere((m) => m.name == 'Neel');
+    expect(store.playersIn(g, game), contains(neel.id));
+  });
+
   flowTest('a rebuy can be undone', (t) async {
     final game = store.startGame(g, players: [me.id, rohan.id]);
     await openGame(t, game);

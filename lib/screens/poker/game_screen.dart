@@ -214,7 +214,6 @@ class _Live extends StatelessWidget {
   Future<void> _addPlayer(BuildContext context) {
     final store = context.readStore;
     final playing = store.playersIn(group, game);
-    final name = TextEditingController();
     return showMullSheet<void>(
       context,
       fitContent: true,
@@ -232,11 +231,7 @@ class _Live extends StatelessWidget {
                   },
                 ),
             const SizedBox(height: 8),
-            BigField(
-              controller: name,
-              hint: 'Someone new',
-              size: 22,
-              textInputAction: TextInputAction.done,
+            _NewName(
               onSubmitted: (typed) {
                 final seat = typed.trim().isEmpty ? null : store.addMember(group, typed.trim());
                 if (seat == null) return;
@@ -246,8 +241,39 @@ class _Live extends StatelessWidget {
             ),
           ],
       ),
-    ).whenComplete(name.dispose);
+    );
   }
+}
+
+/// "Someone new": a name field that owns its controller, so it is disposed
+/// with the sheet and not while the sheet is still closing.
+class _NewName extends StatefulWidget {
+  const _NewName({required this.onSubmitted});
+
+  final ValueChanged<String> onSubmitted;
+
+  @override
+  State<_NewName> createState() => _NewNameState();
+}
+
+class _NewNameState extends State<_NewName> {
+  final _name = TextEditingController();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => BigField(
+    controller: _name,
+    hint: 'Someone new',
+    size: 22,
+    capitalization: TextCapitalization.words,
+    textInputAction: TextInputAction.done,
+    onSubmitted: widget.onSubmitted,
+  );
 }
 
 class _Finished extends StatelessWidget {
