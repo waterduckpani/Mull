@@ -424,3 +424,9 @@ enabled = true
 # app, so there is no user JWT to check. It checks x-mull-push-secret instead.
 [functions.push]
 verify_jwt = false
+
+[functions.invite-email]
+verify_jwt = false
+
+[functions.nudge-email]
+verify_jwt = false
