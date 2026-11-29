@@ -1295,7 +1295,7 @@ class MullStore extends ChangeNotifier {
       startedAt: at,
       buyIn: buyIn ?? settings.buyIn,
       chipsPerBuyIn: chipsPerBuyIn ?? settings.chipsPerBuyIn,
-      chipSet: List.of(settings.chips),
+      chipSet: [for (final c in settings.chips) if (c.value > 0) c],
       startedBy: me,
     );
     group.games.add(game);

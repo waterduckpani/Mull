@@ -19,6 +19,8 @@ import '../../ui/icons.dart';
 import '../../ui/sheet.dart';
 import '../../ui/tokens.dart';
 import '../../ui/widgets.dart';
+import '../poker/chip_settings_sheet.dart';
+import '../poker/live_game_card.dart';
 import 'expense_sheet.dart';
 import 'icon_picker.dart';
 import 'recurring_sheets.dart';
@@ -1560,6 +1562,18 @@ class _EditGroupSheetState extends State<_EditGroupSheet> {
             ],
           ),
         ),
+        if (group.poker case final poker?)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 30),
+            child: FieldRow(
+              label: 'Chips',
+              value: chipSummary(poker),
+              onTap: () async {
+                await showChipSettings(context, group);
+                if (mounted) setState(() {});
+              },
+            ),
+          ),
       ],
     );
   }
@@ -1570,6 +1584,10 @@ class _EditGroupSheetState extends State<_EditGroupSheet> {
 /// Long-press on an expense: edit it, look at the schedule behind it, or take
 /// it back out of the ledger.
 Future<void> showExpenseActions(BuildContext context, Group group, Expense expense) {
+  // A poker result is changed by reopening its game, never row by row.
+  if (expense.gameId case final gameId?) {
+    if (group.gameById(gameId) case final game?) return openGame(context, group, game);
+  }
   final store = context.readStore;
   return showMullSheet(
     context,

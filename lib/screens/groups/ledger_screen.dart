@@ -8,6 +8,8 @@ import '../../ui/icons.dart';
 import '../../ui/page.dart';
 import '../../ui/tokens.dart';
 import '../../ui/widgets.dart';
+import '../poker/games_tab.dart';
+import '../poker/live_game_card.dart';
 import 'expense_sheet.dart';
 import 'group_sheets.dart';
 import 'split_editor.dart';
@@ -41,7 +43,7 @@ class _LedgerScreenState extends State<LedgerScreen> {
     final onExpenses = _tab == 0;
     final settled = store.settledExpenses(group);
 
-    final expenses = [...group.expenses]..sort((a, b) => newestFirst(ledgerMoment(a), ledgerMoment(b)));
+    final expenses = oneRowPerGame([...group.expenses]..sort((a, b) => newestFirst(ledgerMoment(a), ledgerMoment(b))));
     final settlements = [...group.settlements]..sort((a, b) => newestFirst(ledgerMoment(a), ledgerMoment(b)));
 
     return MullPage(
@@ -252,6 +254,11 @@ class ExpenseRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // A poker result is a game, not a bill: one row for the night, which
+    // opens the game.
+    if (expense.gameId case final gameId?) {
+      if (group.gameById(gameId) case final game?) return GameRow(group: group, game: game);
+    }
     final c = context.c;
     final store = context.store;
     final payer = group.memberById(expense.payerId);
@@ -293,6 +300,42 @@ class ExpenseRow extends StatelessWidget {
           : null,
       onTap: () => showExpenseDetail(context, group, expense),
       onLongPress: () => showExpenseActions(context, group, expense),
+    );
+  }
+}
+
+/// The ledger's rows with a game's results folded into the first of them:
+/// a game with three winners wrote three expenses and is one night.
+List<T> oneRowPerGame<T>(Iterable<T> rows) {
+  final seen = <String>{};
+  return [
+    for (final row in rows)
+      if (row is! Expense || row.gameId == null || seen.add(row.gameId!)) row,
+  ];
+}
+
+/// A finished poker game in the ledger: its name, how it went for you, and
+/// the money it moved.
+class GameRow extends StatelessWidget {
+  const GameRow({super.key, required this.group, required this.game});
+
+  final Group group;
+  final PokerGame game;
+
+  @override
+  Widget build(BuildContext context) {
+    final results = group.expensesFor(game.id);
+    final moved = results.fold(0, (s, e) => s + e.amount);
+    return _Row(
+      title: game.name,
+      caption: '${context.store.playersIn(group, game).length} played · ${shortDate(game.startedAt)}',
+      amount: moved,
+      under: TextSpan(text: yourResult(group, game, group.you?.id)),
+      trailing: Padding(
+        padding: const EdgeInsets.only(left: 8),
+        child: MullIcon(MullGlyph.chips, size: 13, color: context.c.ink3, strokeWidth: 1.7),
+      ),
+      onTap: () => openGame(context, group, game),
     );
   }
 }

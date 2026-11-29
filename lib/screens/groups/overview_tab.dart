@@ -77,7 +77,7 @@ class OverviewTab extends StatelessWidget {
         ),
     ];
 
-    final latest = store.activity(group).take(3).toList();
+    final latest = oneRowPerGame(store.activity(group)).take(3).toList();
     final settled = store.settledExpenses(group);
 
     final page = MullPage(
