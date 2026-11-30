@@ -40,6 +40,7 @@ class _CountFlowState extends State<CountFlow> {
   int _step = 0;
   bool _split = false;
   final _fields = <String, TextEditingController>{};
+  final _focus = <String, FocusNode>{};
   final _byColour = <String, Map<String, int>>{};
 
   @override
@@ -47,18 +48,29 @@ class _CountFlowState extends State<CountFlow> {
     for (final f in _fields.values) {
       f.dispose();
     }
+    for (final f in _focus.values) {
+      f.dispose();
+    }
     super.dispose();
   }
 
-  TextEditingController _field(PokerCashOut? counted, String id) =>
-      _fields.putIfAbsent(id, () => TextEditingController(text: counted == null ? '' : '${counted.chips}'));
+  /// A stack's field, showing what the store has for it unless someone is
+  /// typing in it: a count made on another phone lands here when it syncs.
+  TextEditingController _field(PokerCashOut? counted, String id) {
+    final field = _fields.putIfAbsent(id, TextEditingController.new);
+    final want = counted == null ? '' : '${counted.chips}';
+    if (!(_focus[id]?.hasFocus ?? false) && field.text != want) {
+      field.value = TextEditingValue(text: want, selection: TextSelection.collapsed(offset: want.length));
+    }
+    return field;
+  }
 
   @override
   Widget build(BuildContext context) {
     final store = context.store;
     final group = store.groupById(widget.groupId);
     final game = group?.gameById(widget.gameId);
-    if (group == null || game == null) return const SizedBox.shrink();
+    if (group == null || game == null) return leaveIfGone(context);
     return _step == 0 ? _count(context, group, game) : _results(context, group, game);
   }
 
@@ -146,6 +158,7 @@ class _CountFlowState extends State<CountFlow> {
               TextField(
                 key: ValueKey('count-${m.id}'),
                 controller: _field(counted, m.id),
+                focusNode: _focus.putIfAbsent(m.id, FocusNode.new),
                 keyboardType: TextInputType.number,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(7)],
                 style: excon(26, tracking: -.02, color: c.ink),
@@ -179,10 +192,11 @@ class _CountFlowState extends State<CountFlow> {
     void Function(int chips, {Map<String, int>? breakdown}) save,
   ) {
     final c = context.c;
-    final counts = _byColour.putIfAbsent(
-      m.id,
-      () => {for (final x in game.chipSet) x.colour: counted?.breakdown?[x.colour] ?? 0},
-    );
+    // Every tap is saved, so the store always has what this screen last
+    // said; what it has now may be newer, from another phone.
+    final counts = _byColour[m.id] = {
+      for (final x in game.chipSet) x.colour: counted?.breakdown?[x.colour] ?? 0,
+    };
     final total = game.chipSet.fold(0, (s, x) => s + (counts[x.colour] ?? 0) * x.value);
 
     void move(String colour, int by) {

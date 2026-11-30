@@ -37,6 +37,18 @@ String upDown(int net) => switch (net) {
 String gapLine(int gapChips, int players) =>
     '${gapChips.abs()} chips ${gapChips < 0 ? 'short' : 'over'}, split $players ways';
 
+/// What a game's screens show once the game is gone: deleted on another
+/// phone, or the group left. Nothing, and the screen steps back on its own
+/// rather than leaving a blank page. Only while it is the screen on top, so a
+/// screen already on its way out (deleted from its own menu) pops nothing else.
+Widget leaveIfGone(BuildContext context) {
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!context.mounted) return;
+    if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.of(context).maybePop();
+  });
+  return const SizedBox.shrink();
+}
+
 /// One game. Live, it is the table: who is in, a + to rebuy, and the count.
 /// Finished, it is the result: who came out where, and who pays whom.
 class GameScreen extends StatelessWidget {
@@ -50,7 +62,7 @@ class GameScreen extends StatelessWidget {
     final store = context.store;
     final group = store.groupById(groupId);
     final game = group?.gameById(gameId);
-    if (group == null || game == null) return const SizedBox.shrink();
+    if (group == null || game == null) return leaveIfGone(context);
     return game.live
         ? _ToastsClearTheButton(child: _Live(group: group, game: game))
         : _Finished(group: group, game: game);

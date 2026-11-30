@@ -86,6 +86,22 @@ void main() {
     await t.binding.setSurfaceSize(null);
   });
 
+  testWidgets('adding someone not on Mull closes the sheet cleanly', (t) async {
+    await open(t);
+    await t.enterText(find.byType(TextField).first, 'Flat');
+    await t.pumpAndSettle();
+    await t.tap(find.text('Next'));
+    await t.pumpAndSettle();
+    await t.tap(find.bySemanticsLabel('Add someone not on Mull'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).last, 'Dev');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull, reason: 'the field outlives the closing sheet');
+    expect(find.text('Dev'), findsWidgets);
+    await t.binding.setSurfaceSize(null);
+  });
+
   test('a group called Poker gets the cards', () {
     expect(suggestGroupIcon('Poker'), 'cards');
     expect(suggestGroupIcon('Teen patti night'), 'cards');

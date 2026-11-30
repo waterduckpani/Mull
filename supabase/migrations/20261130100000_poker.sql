@@ -89,6 +89,10 @@ begin
      and not exists (select 1 from public.members m where m.id = (r ->> 'member_id')::uuid and m.group_id = new.group_id) then
     raise exception 'that seat is not in this group' using errcode = '42501';
   end if;
+  if (r ->> 'started_by') is not null
+     and not exists (select 1 from public.members m where m.id = (r ->> 'started_by')::uuid and m.group_id = new.group_id) then
+    raise exception 'that seat is not in this group' using errcode = '42501';
+  end if;
   return new;
 end;
 $$;
@@ -167,3 +171,90 @@ begin
   return new;
 end;
 $$;
+
+-- ------------------------------------- one "game finished" per person, ever
+
+-- Any player can finish a game, so two phones can finish the same one before
+-- either has heard from the other. Their result rows already land on each
+-- other (the ids come from the game and the winner); this does the same for
+-- the notice. The rest is notify() exactly as 20260922140000 left it.
+create or replace function public.notify(
+  target_group uuid,
+  recipients   uuid[],
+  notice       public.notice_kind,
+  title        text,
+  body         text default '',
+  amount       integer default null
+)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  sent integer;
+begin
+  if auth.uid() is null then
+    raise exception 'sign in first' using errcode = '42501';
+  end if;
+  if target_group is not null
+     and not (public.is_member(target_group) or public.is_group_creator(target_group)) then
+    raise exception 'you are not in that group' using errcode = '42501';
+  end if;
+  if notice = 'reminder' then
+    raise exception 'reminders go through send_reminder, which counts them'
+      using errcode = '42501';
+  end if;
+  if coalesce(array_length(recipients, 1), 0) > 50 then
+    raise exception 'too many recipients' using errcode = '22023';
+  end if;
+
+  if (select count(*) from public.notices n
+       where n.actor_id = auth.uid()
+         and n.created_at > now() - interval '1 hour') >= 300 then
+    return 0;
+  end if;
+
+  with delivered as (
+    insert into public.notices (recipient_id, actor_id, kind, group_id, title, body, amount)
+    select distinct r, auth.uid(), notify.notice, notify.target_group,
+           left(notify.title, 140), left(coalesce(notify.body, ''), 280), notify.amount
+      from unnest(recipients) as r
+     where r is distinct from auth.uid()
+       and (
+         (notify.target_group is not null and exists (
+            select 1 from public.members m
+             where m.group_id = notify.target_group and m.user_id = r
+         ))
+         or (notify.target_group is null and public.shares_a_group(r))
+       )
+       -- Said once. The inbox index covers (recipient_id, created_at).
+       and not exists (
+         select 1 from public.notices d
+          where d.recipient_id = r
+            and d.created_at > now() - interval '2 minutes'
+            and d.actor_id = auth.uid()
+            and d.kind = notify.notice
+            and d.group_id is not distinct from notify.target_group
+            and d.title = left(notify.title, 140)
+            and d.body = left(coalesce(notify.body, ''), 280)
+       )
+       -- A game's result is said once, whichever phone finished it.
+       and not (notify.notice = 'game_finished' and exists (
+         select 1 from public.notices d
+          where d.recipient_id = r
+            and d.created_at > now() - interval '12 hours'
+            and d.kind = 'game_finished'
+            and d.group_id is not distinct from notify.target_group
+            and d.title = left(notify.title, 140)
+            and d.body = left(coalesce(notify.body, ''), 280)
+       ))
+    returning 1
+  )
+  select count(*) into sent from delivered;
+  return sent;
+end;
+$$;
+
+revoke all on function public.notify(uuid, uuid[], public.notice_kind, text, text, integer) from public, anon;
+grant execute on function public.notify(uuid, uuid[], public.notice_kind, text, text, integer) to authenticated;

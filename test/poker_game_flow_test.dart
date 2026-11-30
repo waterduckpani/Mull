@@ -206,6 +206,64 @@ void main() {
     expect(store.playersIn(g, game), contains(neel.id));
   });
 
+  flowTest('a count made on another phone shows up in the field', (t) async {
+    final game = store.startGame(g, players: [me.id, rohan.id, kabir.id]);
+    await openGame(t, game);
+    await toCount(t);
+    await count(t, rohan, 300);
+    // Kabir counted his own stack; a pull brings it here.
+    store.countStack(g, game, kabir.id, 777);
+    await t.pumpAndSettle();
+    expect(t.widget<TextField>(find.byKey(ValueKey('count-${kabir.id}'))).controller!.text, '777');
+    expect(t.widget<TextField>(find.byKey(ValueKey('count-${rohan.id}'))).controller!.text, '300');
+  });
+
+  flowTest('a colour count made on another phone shows up too', (t) async {
+    g.poker!.chips = const [ChipColour('red', 100)];
+    final game = store.startGame(g, players: [me.id, rohan.id]);
+    await openGame(t, game);
+    await toCount(t);
+    store.countStack(g, game, rohan.id, 300, breakdown: {'red': 3});
+    await t.pumpAndSettle();
+    expect(find.text('300'), findsOneWidget);
+  });
+
+  flowTest('a game deleted on another phone closes here', (t) async {
+    final game = store.startGame(g, players: [me.id, rohan.id]);
+    await openGame(t, game);
+    store.deleteGame(g, game);
+    await t.pumpAndSettle();
+    expect(find.byType(GameScreen), findsNothing);
+    expect(find.byType(Placeholder), findsOneWidget);
+  });
+
+  flowTest('and the count screen closes with it', (t) async {
+    final game = store.startGame(g, players: [me.id, rohan.id]);
+    await openGame(t, game);
+    await toCount(t);
+    store.deleteGame(g, game);
+    await t.pumpAndSettle();
+    expect(find.text('Count chips'), findsNothing);
+    expect(find.byType(Placeholder), findsOneWidget);
+  });
+
+  flowTest('deleting a game from its own menu goes back one screen, not two', (t) async {
+    final game = store.startGame(g, players: [me.id, rohan.id]);
+    store.countStack(g, game, me.id, 500);
+    store.countStack(g, game, rohan.id, 500);
+    store.finishGame(g, game);
+    await pump(t, const Placeholder());
+    navigator.currentState!.push(CupertinoPageRoute(builder: (_) => const Text('the group')));
+    navigator.currentState!.push(CupertinoPageRoute(builder: (_) => GameScreen(groupId: g.id, gameId: game.id)));
+    await t.pumpAndSettle();
+    await t.tap(find.bySemanticsLabel('Game options'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Delete game'));
+    await t.pumpAndSettle();
+    expect(g.games, isEmpty);
+    expect(find.text('the group'), findsOneWidget);
+  });
+
   flowTest('a rebuy can be undone', (t) async {
     final game = store.startGame(g, players: [me.id, rohan.id]);
     await openGame(t, game);

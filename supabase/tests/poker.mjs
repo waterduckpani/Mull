@@ -77,4 +77,21 @@ await expect('a game_finished notice can be sent', () => as(db, U.V, `
   select public.notify('${G1}', array['${U.A}']::uuid[], 'game_finished', 'Poker · Fri 28 Nov', 'You''re down ₹200 · pay V ₹200', 200) as n`)
   .then((r) => r[r.length - 1].rows[0].n), 1);
 
+// Two phones finishing the same game: the second identical notice is not
+// sent, whoever sends it.
+const F1 = '20000000-0000-0000-0000-0000000000f1';
+await as(db, U.A, `insert into public.members (id, group_id, user_id, name) values ('${F1}', '${G1}', '${U.F}', 'F')`);
+const sendFinish = (user) => as(db, user, `
+  select public.notify('${G1}', array['${U.F}']::uuid[], 'game_finished', 'Poker · Sat 29 Nov', 'You''re up ₹300 · A pays you ₹300', 300) as n`)
+  .then((r) => r[r.length - 1].rows[0].n);
+await expect('the first phone to finish tells F', () => sendFinish(U.A), 1);
+await expect('the second phone finishing the same game does not tell F again', () => sendFinish(U.V), 0);
+await expect('F has one notice about it', () => q(db, `select count(*)::int n from public.notices
+  where recipient_id = '${U.F}' and kind = 'game_finished' and title = 'Poker · Sat 29 Nov'`), [{ n: 1 }]);
+
+// The starter has to be a seat in the game's own group.
+await expect('a game started by a seat from another group is refused', () => as(db, U.A, `
+  insert into public.poker_games (group_id, name, buy_in, chips_per_buy_in, started_by)
+  values ('${G1}', 'Poker', 500, 500, '${SEAT.A2}')`), (r) => String(r).startsWith('ERROR'));
+
 done();

@@ -506,41 +506,40 @@ class _AddRow extends StatelessWidget {
 /// Just a name. Everything else about a placeholder can be filled in later,
 /// and asking for it now is what stops people adding the friend who is sitting
 /// across the table from them.
-Future<String?> showAddSomeoneSheet(BuildContext context) {
-  final controller = TextEditingController();
-  return showMullSheet<String>(
-    context,
-    fitContent: true,
-    builder: (sheet) => _AddSomeoneSheet(controller: controller),
-  ).whenComplete(controller.dispose);
-}
+Future<String?> showAddSomeoneSheet(BuildContext context) =>
+    showMullSheet<String>(context, fitContent: true, builder: (sheet) => const _AddSomeoneSheet());
 
+/// Owns its field. The field used to be made by [showAddSomeoneSheet] and
+/// disposed when the sheet's future completed, which is before the sheet has
+/// finished closing: the closing frames then drew a disposed controller.
 class _AddSomeoneSheet extends StatefulWidget {
-  const _AddSomeoneSheet({required this.controller});
-
-  final TextEditingController controller;
+  const _AddSomeoneSheet();
 
   @override
   State<_AddSomeoneSheet> createState() => _AddSomeoneSheetState();
 }
 
 class _AddSomeoneSheetState extends State<_AddSomeoneSheet> {
+  final _controller = TextEditingController();
+
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_onChanged);
+    _controller.addListener(_onChanged);
   }
 
   @override
   void dispose() {
-    widget.controller.removeListener(_onChanged);
+    _controller
+      ..removeListener(_onChanged)
+      ..dispose();
     super.dispose();
   }
 
   void _onChanged() => setState(() {});
 
   void _submit() {
-    final name = widget.controller.text.trim();
+    final name = _controller.text.trim();
     if (name.isEmpty) return;
     Navigator.of(context).pop(name);
   }
@@ -556,7 +555,7 @@ class _AddSomeoneSheetState extends State<_AddSomeoneSheet> {
         Padding(
           padding: const EdgeInsets.fromLTRB(Gutter.text, 16, Gutter.text, 0),
           child: BigField(
-            controller: widget.controller,
+            controller: _controller,
             autofocus: true,
             hint: 'Their name',
             capitalization: TextCapitalization.words,
@@ -573,7 +572,7 @@ class _AddSomeoneSheetState extends State<_AddSomeoneSheet> {
           padding: const EdgeInsets.fromLTRB(Gutter.card, 26, Gutter.card, 26),
           child: PillButton(
             'Add them',
-            onTap: widget.controller.text.trim().isEmpty ? null : _submit,
+            onTap: _controller.text.trim().isEmpty ? null : _submit,
           ),
         ),
       ],
