@@ -94,4 +94,11 @@ await expect('a game started by a seat from another group is refused', () => as(
   insert into public.poker_games (group_id, name, buy_in, chips_per_buy_in, started_by)
   values ('${G1}', 'Poker', 500, 500, '${SEAT.A2}')`), (r) => String(r).startsWith('ERROR'));
 
+// Someone who started a game can still delete their account; the game stays
+// for everyone else, with nobody's name on who made it.
+await expect('V, who started a game, can delete their account', () =>
+  as(db, U.V, `select public.delete_my_account()`).then(() => 'ok'), 'ok');
+await expect('the game is still there for the others', () =>
+  q(db, `select created_by from public.poker_games where id = '${GAME}'`), [{ created_by: null }]);
+
 done();
