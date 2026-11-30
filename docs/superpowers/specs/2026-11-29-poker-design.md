@@ -285,3 +285,26 @@ release branch once those land, before the version goes to TestFlight.
 Exact copy and layout within the existing design system, steppers versus
 fields on small screens, the undo toast's timing, and how the live card
 animates.
+
+## Revised after TestFlight (2026-11-30)
+
+Bharat's first test of build 110 found:
+- **Chip values.** "₹500 buys 500 chips" didn't fit real games, where chips
+  carry face values. Stacks are now counted **in rupees**. Each chip colour
+  has a rupee value (red ₹10, black ₹100), and colours are optional; without
+  them a stack is one rupee total. There's no chips-per-buy-in rate:
+  `chipsPerBuyIn` always equals `buyIn`, so the maths is unchanged and older
+  rows still read correctly. Chip values are set on the start sheet's second
+  step by anyone starting a game. An admin's choice becomes the group's
+  default; anyone else's stays with that game.
+- **Who's playing** uses spaced selection cards, like the create flow, and
+  needs at least two players.
+- **The number pad has no return key**, so number fields put the keyboard
+  away on a tap outside. This applies app-wide in `BigField`.
+- **Account deletion** failed for anyone who had started a game
+  (`poker_games.created_by` had no on-delete rule). Fixed in
+  `20261130110000_poker_account_delete.sql`.
+- Found in the follow-up audit: poker results opened as editable expenses
+  from Home and from the expense detail sheet; Home listed a game once per
+  winner; the start sheet had no way back to step 1; and Android back on the
+  results left counting.
