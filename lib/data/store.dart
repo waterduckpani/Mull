@@ -1398,9 +1398,20 @@ class MullStore extends ChangeNotifier {
     for (final t in result.payments) {
       byWinner.putIfAbsent(t.to, () => {})[t.from] = t.amount;
     }
+    // Any player can finish, so two phones can both finish before either has
+    // heard from the other. Ids from the game and the winner make that one
+    // set of rows on the server instead of every debt twice, the way a
+    // schedule coming due on two phones is one expense.
+    String idFor(String winner) => stableId('${game.id}|result|$winner');
+    _dropResults(group, game);
+    for (final winner in byWinner.keys) {
+      _untombstone(group, idFor(winner), TombstoneKind.expense);
+      group.acked.remove('e:${idFor(winner)}');
+    }
     final posted = [
       for (final MapEntry(key: winner, value: shares) in byWinner.entries)
         Expense(
+          id: idFor(winner),
           description: game.name,
           amount: shares.values.fold(0, (s, v) => s + v),
           payerId: winner,

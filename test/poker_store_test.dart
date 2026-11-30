@@ -123,6 +123,34 @@ void main() {
     expect(g.pairBalance(b.id, a.id), -200);
   });
 
+  test('two phones finishing the same game write the same rows', () {
+    final (g, a, b, c) = table();
+    final game = played(g, a, b, c);
+    final first = store.finishGame(g, game);
+    // Every phone derives the same ids from the game and the winner, so a
+    // second Finish lands on the first instead of doubling every debt.
+    expect(first.map((e) => e.id), [
+      stableId('${game.id}|result|${b.id}'),
+      stableId('${game.id}|result|${c.id}'),
+    ]);
+    store.reopenGame(g, game);
+    final again = store.finishGame(g, game);
+    expect(again.map((e) => e.id), first.map((e) => e.id));
+    expect(g.expensesFor(game.id), hasLength(2));
+    expect(g.tombstones.where((t) => t.kind == TombstoneKind.expense), isEmpty,
+        reason: 'refinishing brings the rows back rather than leaving them marked deleted');
+    expect(g.pairBalance(b.id, a.id), 700);
+  });
+
+  test('finishing twice on one phone does not double anything', () {
+    final (g, a, b, c) = table();
+    final game = played(g, a, b, c);
+    store.finishGame(g, game);
+    store.finishGame(g, game);
+    expect(g.expensesFor(game.id), hasLength(2));
+    expect(g.pairBalance(b.id, a.id), 700);
+  });
+
   test('delete takes everything with it', () {
     final (g, a, b, c) = table();
     final game = played(g, a, b, c);
