@@ -2637,6 +2637,9 @@ enum NoticeKind {
   receiptRequested,
   receiptAdded,
 
+  /// Someone added you with your link. Written by the server.
+  friendAdded,
+
   /// From Mull itself, on a timer: rent due, money owed in a quiet group, a
   /// group nobody has joined. Written by the server (run_nudges), never sent
   /// from a phone.
@@ -2659,6 +2662,7 @@ extension NoticeKindWire on NoticeKind {
     NoticeKind.receiptRequested => 'receipt_requested',
     NoticeKind.receiptAdded => 'receipt_added',
     NoticeKind.nudge => 'nudge',
+    NoticeKind.friendAdded => 'friend_added',
   };
 
   static NoticeKind read(String? value) => switch (value) {
@@ -2674,6 +2678,7 @@ extension NoticeKindWire on NoticeKind {
     'receipt_requested' => NoticeKind.receiptRequested,
     'receipt_added' => NoticeKind.receiptAdded,
     'nudge' => NoticeKind.nudge,
+    'friend_added' => NoticeKind.friendAdded,
     _ => NoticeKind.addedToGroup,
   };
 }

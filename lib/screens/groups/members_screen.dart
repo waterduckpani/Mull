@@ -21,7 +21,9 @@ import '../../ui/page.dart';
 import '../../ui/sheet.dart';
 import '../../ui/tokens.dart';
 import '../../ui/widgets.dart';
+import '../../data/remote/backend.dart';
 import '../friends_sheet.dart';
+import '../link_sheets.dart';
 import 'create_group_flow.dart' show showAddSomeoneSheet;
 import 'group_sheets.dart';
 
@@ -104,9 +106,16 @@ class GroupMembersScreen extends StatelessWidget {
           ],
         ),
 
-        if (youAreAdmin && !group.isDirect) ...[
+        // Anyone in the group can invite with a link; an admin can turn the
+        // links off or reset them from the same sheet.
+        if (!group.isDirect && Backend.isSignedIn)
           Padding(
             padding: const EdgeInsets.fromLTRB(Gutter.card, 22, Gutter.card, 0),
+            child: PillButton('Invite with a link or QR', onTap: () => showGroupLinkSheet(context, group)),
+          ),
+        if (youAreAdmin && !group.isDirect) ...[
+          Padding(
+            padding: EdgeInsets.fromLTRB(Gutter.card, Backend.isSignedIn ? 8 : 22, Gutter.card, 0),
             child: SecondaryButton(
               'Add people',
               glyph: MullGlyph.plus,
@@ -137,9 +146,9 @@ class GroupMembersScreen extends StatelessWidget {
                       'rename or delete it.'
                 : youAreAdmin
                 ? 'Admins rename the group, change its icon, add and remove '
-                      'people, and delete it. Everyone can add expenses and settle up.'
-                : 'Everyone here can add expenses and settle up. Renaming the '
-                      'group and changing who is in it is an admin’s job.',
+                      'people, and delete it. Everyone can invite, add expenses and settle up.'
+                : 'Everyone here can invite, add expenses and settle up. Renaming '
+                      'the group and removing people is an admin’s job.',
             style: MullType.caption(c.ink3),
           ),
         ),

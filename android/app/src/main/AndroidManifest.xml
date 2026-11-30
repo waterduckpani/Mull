@@ -27,6 +27,21 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Mull links (www.mullapp.in/i/<code>): add a friend or join a
+                 group. Verified against /.well-known/assetlinks.json on the
+                 site, so they open Mull without a chooser. app_links reads
+                 them; Flutter's own deep linking is off below so it does not
+                 also try to push them as routes. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <!-- www only: the bare domain 308s to www, Android will not verify
+                     a redirect, and before Android 12 one unverified host fails
+                     the whole filter. The app only ever makes www links. -->
+                <data android:scheme="https" android:host="www.mullapp.in" android:pathPrefix="/i/"/>
+            </intent-filter>
+            <meta-data android:name="flutter_deeplinking_enabled" android:value="false"/>
         </activity>
         <!-- How a push looks when Firebase posts it while Mull is closed. -->
         <meta-data

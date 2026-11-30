@@ -219,4 +219,5 @@ MullGlyph _glyph(NoticeKind kind) => switch (kind) {
   NoticeKind.nettedOff => MullGlyph.repeat,
   NoticeKind.receiptRequested || NoticeKind.receiptAdded => MullGlyph.more,
   NoticeKind.nudge => MullGlyph.bell,
+  NoticeKind.friendAdded => MullGlyph.addPerson,
 };

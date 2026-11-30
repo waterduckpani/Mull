@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:in_app_review/in_app_review.dart';
@@ -9,12 +10,14 @@ import 'data/remote/auth_service.dart';
 import 'data/remote/backend.dart';
 import 'data/remote/error_reporter.dart';
 import 'data/remote/groups_sync.dart';
+import 'data/remote/invite_links.dart';
 import 'data/remote/live_channel.dart';
 import 'data/remote/push_service.dart';
 import 'data/notices.dart';
 import 'data/store.dart';
 import 'screens/onboarding_flow.dart';
 import 'screens/app_shell.dart';
+import 'screens/link_sheets.dart' show showInviteSheet;
 import 'screens/not_configured_screen.dart';
 import 'ui/tokens.dart';
 
@@ -172,6 +175,12 @@ class _Root extends StatefulWidget {
 
 class _RootState extends State<_Root> {
   StreamSubscription<AuthState>? _auth;
+  StreamSubscription<Uri>? _links;
+
+  /// A Mull link (www.mullapp.in/i/…) that opened the app, waiting for there
+  /// to be someone signed in and set up to show it to. Someone who installs
+  /// from a link signs up first; the link is still here when they finish.
+  String? _pendingInvite;
 
   /// Only ever true in a build with no Supabase keys, where there is no door to
   /// stand at. Not a way past the gate in a real build.
@@ -190,6 +199,29 @@ class _RootState extends State<_Root> {
       });
     }
     WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_adoptAccount()));
+    if (BackendConfig.isConfigured) {
+      // The stream carries the link the app was opened with as well as any
+      // that arrive while it is running.
+      try {
+        _links = AppLinks().uriLinkStream.listen(_onLink, onError: (_) {});
+      } catch (_) {
+        // No platform side (tests). Links simply do nothing.
+      }
+    }
+  }
+
+  void _onLink(Uri uri) {
+    final code = InviteLinks.codeIn(uri);
+    if (code == null || !mounted) return;
+    setState(() => _pendingInvite = code);
+  }
+
+  /// Shows the waiting link once the app proper is on screen.
+  void _showPendingInvite() {
+    final code = _pendingInvite;
+    if (code == null || !mounted) return;
+    _pendingInvite = null;
+    unawaited(showInviteSheet(context, code));
   }
 
   /// Finishes onboarding for someone the account already knows.
@@ -240,6 +272,7 @@ class _RootState extends State<_Root> {
   @override
   void dispose() {
     _auth?.cancel();
+    _links?.cancel();
     super.dispose();
   }
 
@@ -264,6 +297,11 @@ class _RootState extends State<_Root> {
       screen = const OnboardingFlow(key: ValueKey('onboarding'));
     } else {
       screen = const AppShell(key: ValueKey('shell'));
+      if (_pendingInvite != null) {
+        // After the shell's own first frame and the switch into it, so the
+        // sheet opens over the app rather than over the door it replaced.
+        Future.delayed(const Duration(milliseconds: 650), _showPendingInvite);
+      }
     }
 
     return AnimatedSwitcher(duration: const Duration(milliseconds: 500), child: screen);
