@@ -16,10 +16,12 @@ import 'package:share_plus/share_plus.dart';
 import '../core/links.dart';
 import '../data/remote/backend.dart';
 import '../data/remote/friends_service.dart';
+import '../data/remote/invite_links.dart';
 import '../data/store.dart';
 import '../ui/sheet.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
+import 'link_sheets.dart';
 
 /// What every list of your friends can do to one: load them, accept, decline,
 /// remove, report and block, and unblock.
@@ -275,17 +277,22 @@ class FriendRow extends StatelessWidget {
 ///
 /// The share sheet rather than WhatsApp: it has WhatsApp in it, and also
 /// iMessage and Instagram for the people who do not live in WhatsApp. Your
-/// address goes in the message because that is how they add you once they
-/// are in — Mull has no usernames to search.
+/// link goes in the message: it is the way to get Mull and, once they have
+/// it, the one tap that makes you friends. Offline, it falls back to the App
+/// Store and your address.
 Future<void> inviteToMull(BuildContext context) async {
   HapticFeedback.lightImpact();
   final name = context.readStore.profile.name.trim().split(' ').first;
   final email = Backend.user?.email;
-  final text = [
-    '${name.isEmpty ? 'I' : name} use${name.isEmpty ? '' : 's'} Mull to split bills without the '
-        '"who owes what" chat. Get it here: ${MullLinks.download}',
-    if (email != null && email.isNotEmpty) 'Then add me as a friend: $email',
-  ].join('\n\n');
+  final code = await InviteLinks.myLink();
+  final text = code != null
+      ? '${name.isEmpty ? 'I' : name} use${name.isEmpty ? '' : 's'} Mull to split bills without the '
+            '"who owes what" chat. Add me here: ${InviteLinks.url(code)}'
+      : [
+          '${name.isEmpty ? 'I' : name} use${name.isEmpty ? '' : 's'} Mull to split bills without the '
+              '"who owes what" chat. Get it here: ${MullLinks.download}',
+          if (email != null && email.isNotEmpty) 'Then add me as a friend: $email',
+        ].join('\n\n');
   try {
     await SharePlus.instance.share(ShareParams(text: text));
   } catch (_) {
@@ -295,7 +302,11 @@ Future<void> inviteToMull(BuildContext context) async {
 
 // --------------------------------------------------------------- add a friend
 
-Future<bool?> showAddFriendSheet(BuildContext context) =>
+/// Your link and QR code first, since one tap on the other end beats typing
+/// an address; adding by email is one tap further, from that sheet.
+Future<bool?> showAddFriendSheet(BuildContext context) => showMyLinkSheet(context).then((_) => true);
+
+Future<bool?> showAddByEmailSheet(BuildContext context) =>
     showMullSheet<bool>(context, height: 460, builder: (_) => const _AddFriendSheet());
 
 class _AddFriendSheet extends StatefulWidget {
@@ -323,7 +334,15 @@ class _AddFriendSheetState extends State<_AddFriendSheet> {
     super.dispose();
   }
 
+  /// Someone pasted a Mull link here instead of an address: open it.
+  String? get _pastedLink => InviteLinks.codeInText(_email.text);
+
   Future<void> _send() async {
+    final link = _pastedLink;
+    if (link != null) {
+      Navigator.of(context).pop();
+      return showInviteSheet(context, link);
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -396,7 +415,7 @@ class _AddFriendSheetState extends State<_AddFriendSheet> {
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 30),
           child: PillButton(
-            _busy ? 'Sending…' : 'Send request',
+            _busy ? 'Sending…' : (_pastedLink != null ? 'Open link' : 'Send request'),
             onTap: _busy || _email.text.trim().isEmpty ? null : _send,
           ),
         ),

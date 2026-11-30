@@ -307,31 +307,10 @@ class _CreateGroupFlowState extends State<CreateGroupFlow> {
               style: MullType.caption(c.ink3),
             ),
           ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(Gutter.text, 26, Gutter.text, 0),
-          child: Pressable(
-            onTap: () {
-              FocusScope.of(context).unfocus();
-              HapticFeedback.lightImpact();
-              setState(() {
-                _direct = true;
-                _step = 1;
-              });
-            },
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text('Just one person?', style: MullType.caption(c.ink3, size: 13)),
-                Text(
-                  'Keep a ledger with them',
-                  style: ranade(13, color: c.ink2, decoration: TextDecoration.underline),
-                ),
-              ],
-            ),
-          ),
-        ),
+        // "Just one person? Keep a ledger with them" lived here until
+        // 2026-11-29. One-to-one ledgers were retired on 2026-09-22 (Bharat:
+        // "random") and this was the last way to start one. A group of two is
+        // the same thing. Existing one-to-one ledgers still open and work.
       ],
     );
   }

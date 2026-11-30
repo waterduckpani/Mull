@@ -118,9 +118,13 @@ void main() {
     expect(onTab(find.textContaining('Nobody yet.')), findsOneWidget);
   });
 
-  peopleTest('+ Add a friend asks for their email', (t) async {
+  peopleTest('+ Add a friend shows your link first, and email is one tap away', (t) async {
     await openPeopleTab(t, twoPeople());
     await t.tap(onTab(find.text('+ Add a friend')));
+    await t.pumpAndSettle();
+    expect(find.text('YOUR LINK'), findsOneWidget);
+    expect(find.text('Share link'), findsOneWidget);
+    await t.tap(find.text('Add by email instead'));
     await t.pumpAndSettle();
     expect(find.text('their@email.com'), findsOneWidget);
   });

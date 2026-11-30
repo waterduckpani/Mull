@@ -1,15 +1,18 @@
 /// Everything between opening Mull for the first time and using it.
 ///
 /// One flow rather than a login wall followed by a setup wizard. Someone who
-/// has just downloaded an app has no reason to hand over an email address yet:
-/// they get told what this is first, and the address is asked for as the
-/// second step of something they have already decided to do.
+/// has just downloaded an app has no reason to hand over an email address yet,
+/// so it is asked for last (2026-11-29): name and UPI take ten seconds and
+/// cost nothing, and by the time the email comes up they have already put
+/// something of themselves in. The answers wait on this phone until there is
+/// an account to put them on.
 ///
-/// Welcome, email, code, name, UPI, then a way in.
+/// Welcome, name, UPI, email, code, then a way in.
 ///
-/// The same flow is the way back for someone who has signed out. They have a
-/// name already, so it opens on the email step and the root swaps it away the
-/// moment the session comes back.
+/// "Already use Mull? Sign in" and a signed-out return skip straight to email
+/// and code: their account already knows their name, and the root swaps this
+/// flow away the moment the session comes back. Only an account that never
+/// got a name goes on to the name and UPI steps after its code.
 library;
 
 import 'dart:async';
@@ -28,11 +31,11 @@ import '../ui/tokens.dart';
 import '../ui/widgets.dart';
 import 'friends_sheet.dart' show inviteToMull, showAddFriendSheet;
 
-enum _Step { welcome, email, code, name, upi, ready }
+enum _Step { welcome, name, upi, email, code, ready }
 
 /// The steps that carry a number. Welcome and the last screen sit outside the
 /// count: one is a statement, the other is already past the finish line.
-const _counted = [_Step.email, _Step.code, _Step.name, _Step.upi];
+const _counted = [_Step.name, _Step.upi, _Step.email, _Step.code];
 
 /// How long to make someone wait before asking for another code. Supabase
 /// refuses a second code to the same address inside a minute, so anything
@@ -83,6 +86,13 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
   /// [_verify].
   bool get _returning => context.readStore.profile.onboarded;
 
+  /// Came in by "Sign in" (or as [_returning]): an account that exists, so
+  /// only the email and the code are asked for.
+  bool _signingIn = false;
+
+  /// Past the code: there is an account to save to.
+  bool get _signedIn => !_localOnly && Backend.isSignedIn;
+
   /// A build with no Supabase keys has no account to make, so there is nothing
   /// to ask for an email address about. Without this the two sign-in steps are
   /// a door with no building behind it: "Mull is not connected to a server in
@@ -109,6 +119,12 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
   void initState() {
     super.initState();
     _step = _first;
+    _signingIn = _first == _Step.email;
+    // Whatever was typed before the app was closed, so coming back to the
+    // flow is not starting it again.
+    final profile = context.readStore.profile;
+    _name.text = profile.name;
+    _upi.text = profile.upiId ?? '';
     for (final c in [_email, _code, _name, _upi]) {
       c.addListener(() => setState(() {}));
     }
@@ -219,17 +235,28 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
     final account = await AuthService.fetchProfile();
     if (!mounted) return;
     if (account != null && account.name.trim().isNotEmpty) {
-      context.readStore.adoptAccount(name: account.name, upiId: account.upiId);
+      // An account they already had. Its name stands; what was typed on the
+      // way here only fills a UPI ID the account never had.
+      final typedUpi = _upi.text.trim();
+      final hasUpi = (account.upiId ?? '').trim().isNotEmpty;
+      if (!hasUpi && typedUpi.isNotEmpty) unawaited(AuthService.saveProfile(upiId: typedUpi));
+      context.readStore.adoptAccount(name: account.name, upiId: hasUpi ? account.upiId : typedUpi);
       return; // the root takes over; leaving _busy set keeps the button steady
     }
 
     setState(() => _busy = false);
-    _goTo(_Step.name, focus: _nameFocus);
+    // A new account. The name and UPI are already answered unless this was
+    // a sign-in to an account that never got a name.
+    if (_name.text.trim().isNotEmpty) {
+      _finish();
+    } else {
+      _goTo(_Step.name, focus: _nameFocus);
+    }
   }
 
-  /// Name and UPI are saved together at the end rather than one screen at a
-  /// time: a half-finished profile that stops existing when the app is killed
-  /// is worse than no profile at all.
+  /// Name and UPI go on the account together, once there is one: straight
+  /// after the code for someone new, or after the UPI step for an account
+  /// that came without a name.
   ///
   /// What it deliberately does *not* do is mark onboarding finished. The root
   /// swaps this whole flow for the app the moment that flag flips, so setting
@@ -248,7 +275,8 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
     _goTo(_Step.ready);
   }
 
-  /// The name goes up the moment it is given, not at the end of setup.
+  /// The name is kept the moment it is given: on this phone always, and on
+  /// the account too if there already is one.
   ///
   /// The account row exists from the moment the code is accepted, with an
   /// empty name, and saving only at the last step left everyone who stopped
@@ -259,16 +287,35 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
     final name = _name.text.trim();
     if (name.isEmpty) return;
     context.readStore.updateProfile((p) => p.name = name);
-    unawaited(AuthService.saveProfile(name: name));
+    if (_signedIn) unawaited(AuthService.saveProfile(name: name));
     _goTo(_Step.upi, focus: _upiFocus);
+  }
+
+  /// With an account, the end of setup. Without one yet, the UPI ID waits on
+  /// this phone and the email comes next.
+  void _upiDone() {
+    if (_localOnly || _signedIn) return _finish();
+    final upi = _upi.text.trim();
+    context.readStore.updateProfile((p) => p.upiId = upi.isEmpty ? null : upi);
+    _goTo(_Step.email, focus: _emailFocus);
+  }
+
+  void _startSignIn() {
+    _signingIn = true;
+    _goTo(_Step.email, focus: _emailFocus);
+  }
+
+  void _startSignUp() {
+    _signingIn = false;
+    _goTo(_Step.name, focus: _nameFocus);
   }
 
   /// Someone already on Mull. A request, the same one the Friends screen
   /// sends; they accept it and can be put in groups from then on.
   Future<void> _addFriend() async {
     HapticFeedback.lightImpact();
-    final sent = await showAddFriendSheet(context);
-    if (sent == true && mounted) setState(() => _reachedOut = true);
+    await showAddFriendSheet(context);
+    if (mounted) setState(() => _reachedOut = true);
   }
 
   Future<void> _invite() async {
@@ -287,7 +334,11 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
 
   /// The steps this run will actually show, so "2 of 4" is not a lie in a
   /// build that skips the first two.
-  List<_Step> get _numbered => _localOnly ? const [_Step.name, _Step.upi] : _counted;
+  List<_Step> get _numbered => switch (null) {
+    _ when _localOnly => const [_Step.name, _Step.upi],
+    _ when _signingIn => const [_Step.email, _Step.code],
+    _ => _counted,
+  };
 
   ({String? eyebrow, String title, String body}) get _copy {
     final steps = _numbered;
@@ -297,13 +348,13 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
       _Step.welcome => (eyebrow: null, title: '', body: ''),
       _Step.email => (
         eyebrow: '$n of $of',
-        title: _returning ? 'Welcome back.' : "What's your email?",
-        body: _returning
+        title: _signingIn ? 'Welcome back.' : 'Last thing: your email.',
+        body: _signingIn
             ? 'Same address as before. We will send a six-digit code, so there '
                   'is still no password to remember.'
-            : 'We send a six-digit code, so there is no password to remember. '
-                  'This is also the address friends use to add you to a group. '
-                  'Continuing means you agree to the terms and privacy policy.',
+            : 'We send a six-digit code instead of a password. It keeps your '
+                  'groups safe if you change phones. Continuing means you agree '
+                  'to the terms and privacy policy.',
       ),
       _Step.code when _review => (
         eyebrow: '$n of $of',
@@ -334,8 +385,8 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
         title: 'Better with people in it.',
         body:
             'Mull works best when the people you actually split with are on '
-            'it too. Add the ones already here, invite the rest, or do it later '
-            'from Friends.',
+            'it too. Send them your link or let them scan your QR code: one tap '
+            'and you are friends. Or do it later from People.',
       ),
     };
   }
@@ -374,7 +425,7 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
       hint: 'name@bank',
       textInputAction: TextInputAction.done,
       help: _upiLooksRight ? null : const Text("That doesn't look like a UPI ID. They usually read name@bank."),
-      onSubmitted: (_) => _upiLooksRight ? _finish() : null,
+      onSubmitted: (_) => _upiLooksRight ? _upiDone() : null,
     ),
     _ => null,
   };
@@ -400,23 +451,24 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
   (String, VoidCallback?) get _cta => switch (_step) {
     _Step.welcome => (
       'Get started',
-      () => _localOnly ? _goTo(_Step.name, focus: _nameFocus) : _goTo(_Step.email, focus: _emailFocus),
+      _startSignUp,
     ),
     _Step.email => (_busy ? 'Sending' : 'Send me a code', _busy ? null : _sendCode),
     _Step.code => (_busy ? 'Checking' : 'Continue', _busy ? null : _verify),
     _Step.name => ('Continue', _nameDone),
-    _Step.upi => (_upi.text.trim().isEmpty ? 'Skip for now' : 'Continue', _finish),
-    _Step.ready => ('Add a friend on Mull', _addFriend),
+    _Step.upi => (_upi.text.trim().isEmpty ? 'Skip for now' : 'Continue', _upiDone),
+    _Step.ready => ('Show my link and QR code', _addFriend),
   };
 
   /// Back is only offered where going back is harmless. Once the code has been
   /// accepted there is a session, and stepping back into "enter your email"
   /// would be a door that no longer leads anywhere.
   VoidCallback? get _back => switch (_step) {
-    _Step.email => _returning ? null : () => _goTo(_Step.welcome),
-    _Step.name => _localOnly && !_returning ? () => _goTo(_Step.welcome) : null,
-    _Step.code => () => _goTo(_Step.email, focus: _emailFocus),
+    _Step.name => _signedIn || _first == _Step.name ? null : () => _goTo(_Step.welcome),
     _Step.upi => () => _goTo(_Step.name, focus: _nameFocus),
+    _Step.email when _signingIn => _first == _Step.email ? null : () => _goTo(_Step.welcome),
+    _Step.email => () => _goTo(_Step.upi, focus: _upiFocus),
+    _Step.code => () => _goTo(_Step.email, focus: _emailFocus),
     _ => null,
   };
 
@@ -432,7 +484,7 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
     final body = onWelcome
         ? _Welcome(
             key: const ValueKey('welcome'),
-            onSignIn: _localOnly ? null : () => _goTo(_Step.email, focus: _emailFocus),
+            onSignIn: _localOnly ? null : _startSignIn,
           )
         : Column(
             key: ValueKey(_step),
@@ -561,7 +613,7 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
                         PillButton(label, busy: busy, onTap: _canAdvance ? action : null),
                         if (_step == _Step.ready) ...[
                           const SizedBox(height: 8),
-                          SecondaryButton('Invite someone to Mull', onTap: _invite),
+                          SecondaryButton('Send my link', onTap: _invite),
                           const SizedBox(height: 8),
                           SecondaryButton(_reachedOut ? 'Take me in' : 'Skip for now', onTap: _done),
                         ],
