@@ -93,6 +93,7 @@ class FriendsService {
   /// that out server-side and returns the other person as `other_*`.
   static Future<List<Friend>> list() async {
     if (debugFriends case final friends?) return friends;
+    if (!Backend.isAvailable) return const [];
     final me = Backend.user?.id;
     if (me == null) return const [];
     try {
@@ -240,6 +241,7 @@ class FriendsService {
 
   /// Everyone you have blocked, newest first.
   static Future<List<({String userId, String name})>> blocked() async {
+    if (!Backend.isAvailable) return const [];
     final me = Backend.user?.id;
     try {
       final rows = await Backend.client.rpc('my_blocks');

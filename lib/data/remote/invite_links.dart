@@ -7,6 +7,7 @@
 library;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'auth_service.dart';
@@ -90,6 +91,27 @@ class InviteLinks {
     if (parts.length != 2 || parts.first != 'i') return null;
     final code = parts[1].toLowerCase();
     return RegExp(r'^[a-z2-9]{10}$').hasMatch(code) ? code : null;
+  }
+
+  /// The code a Play install carried in its referrer, as `i=<code>` among
+  /// the usual campaign fields. Null for an install that came from anywhere
+  /// else. The App Store carries nothing, so iOS asks for a second tap.
+  static String? codeInReferrer(String referrer) {
+    final raw = Uri.splitQueryString(referrer.trim())['i']?.toLowerCase();
+    return raw != null && RegExp(r'^[a-z2-9]{10}$').hasMatch(raw) ? raw : null;
+  }
+
+  /// The code this install came from, once: Android hands the Play referrer
+  /// over on the first launch and never again. Null everywhere else.
+  static Future<String?> fromInstallReferrer() async {
+    if (defaultTargetPlatform != TargetPlatform.android) return null;
+    try {
+      final referrer = await const MethodChannel('mull/referrer').invokeMethod<String>('take');
+      return referrer == null ? null : codeInReferrer(referrer);
+    } catch (e) {
+      debugPrint('mull: install referrer unavailable ($e)');
+      return null;
+    }
   }
 
   /// The same, from text someone pasted.

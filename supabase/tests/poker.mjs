@@ -90,6 +90,29 @@ await expect('F has one notice about it', () => q(db, `select count(*)::int n fr
   where recipient_id = '${U.F}' and kind = 'game_finished' and title = 'Poker · Sat 29 Nov'`), [{ n: 1 }]);
 
 // The starter has to be a seat in the game's own group.
+// Chips lent between players at the table: a buy-in with a lender, who has
+// to be in the group too.
+await expect('a loan from a seat in another group is refused', () => as(db, U.A, `
+  insert into public.poker_buyins (group_id, game_id, member_id, amount, lender_member_id)
+  values ('${G1}', '${GAME}', '${SEAT.V1}', 100, '${SEAT.A2}')`), (r) => String(r).startsWith('ERROR'));
+await expect('a loan from a seat at the table is taken', () => as(db, U.A, `
+  insert into public.poker_buyins (group_id, game_id, member_id, amount, lender_member_id)
+  values ('${G1}', '${GAME}', '${SEAT.V1}', 100, '${SEAT.A1}')`).then(() => 'ok'), 'ok');
+
+// While a game is on, anyone at the table can seat someone new who is not on
+// Mull. The server used to drop that seat silently from a non-admin, and the
+// old app pushed buy-ins for it for ever.
+const GAME2 = '30000000-0000-0000-0000-000000000002';
+const walkIns = () => q(db, `select count(*)::int n from public.members where group_id = '${G2}' and name = 'Walk-in'`);
+await expect('with no game on, a non-admin cannot add a seat', () =>
+  as(db, U.V, `insert into public.members (group_id, name) values ('${G2}', 'Walk-in')`).then(walkIns), [{ n: 0 }]);
+await as(db, U.V, `insert into public.poker_games (id, group_id, name, buy_in, chips_per_buy_in, started_by)
+  values ('${GAME2}', '${G2}', 'Poker', 500, 500, '${SEAT.V2}')`);
+await expect('with a game on, a non-admin can seat someone new', () =>
+  as(db, U.V, `insert into public.members (group_id, name) values ('${G2}', 'Walk-in')`).then(walkIns), [{ n: 1 }]);
+await expect('but still not an admin', () =>
+  as(db, U.V, `insert into public.members (group_id, name, role) values ('${G2}', 'Walk-in boss', 'admin')`), (r) => String(r).startsWith('ERROR'));
+
 await expect('a game started by a seat from another group is refused', () => as(db, U.A, `
   insert into public.poker_games (group_id, name, buy_in, chips_per_buy_in, started_by)
   values ('${G1}', 'Poker', 500, 500, '${SEAT.A2}')`), (r) => String(r).startsWith('ERROR'));

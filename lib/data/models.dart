@@ -719,6 +719,11 @@ class PokerGame {
 /// Money one player put in for chips. A rebuy is just another one.
 ///
 /// Each its own row, so two phones logging at the same moment never collide.
+///
+/// With a [lenderId] it is a loan instead: chips a friend passed over from
+/// their own stack. No money went in; the borrower's stake goes up by it,
+/// the lender's comes down, and the result repays it, because the lender's
+/// chips end up in the borrower's count.
 class PokerBuyIn {
   PokerBuyIn({
     String? id,
@@ -727,6 +732,7 @@ class PokerBuyIn {
     required this.amount,
     DateTime? at,
     required this.loggedBy,
+    this.lenderId,
   }) : id = id ?? newId(),
        at = at ?? DateTime.now();
 
@@ -739,7 +745,15 @@ class PokerBuyIn {
   final DateTime at;
   final String loggedBy;
 
-  String get syncPrint => [gameId, memberId, amount].toString();
+  /// The seat the chips came from, when they came from a friend rather than
+  /// the bank. Null for a real buy-in.
+  final String? lenderId;
+
+  bool get isLoan => lenderId != null;
+
+  /// Only when set, so every buy-in from before loans keeps the print it was
+  /// acked with.
+  String get syncPrint => [gameId, memberId, amount, ?lenderId].toString();
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -748,6 +762,7 @@ class PokerBuyIn {
     'amount': amount,
     'at': at.toIso8601String(),
     'loggedBy': loggedBy,
+    if (lenderId != null) 'lenderId': lenderId,
   };
 
   factory PokerBuyIn.fromJson(Map<String, dynamic> j) => PokerBuyIn(
@@ -757,6 +772,7 @@ class PokerBuyIn {
     amount: (j['amount'] as num).toInt(),
     at: _date(j['at']),
     loggedBy: j['loggedBy'] as String,
+    lenderId: j['lenderId'] as String?,
   );
 }
 
@@ -1202,9 +1218,14 @@ class Group {
   );
 }
 
+/// The release whose changes the home screen says once to someone who was
+/// here before it. Bump it with the card's copy in home_tab.dart.
+const kWhatsNewVersion = '1.3.0';
+
 class Profile {
   Profile({
     this.name = '',
+    this.whatsNewSeen,
     // The phone's own setting until you pick one: a light-mode phone opening
     // a black app read as a mistake.
     this.theme = ThemeMode.system,
@@ -1218,6 +1239,10 @@ class Profile {
   String name;
   ThemeMode theme;
   bool onboarded;
+
+  /// The last release whose "what's new" this phone has shown, or null for
+  /// a file from before there was one. Phone-local, like the theme.
+  String? whatsNewSeen;
 
   /// Your own UPI address — goes into the summaries you send people so they can
   /// pay you back without asking for it every time.
@@ -1245,6 +1270,7 @@ class Profile {
     // Marks the theme as picked rather than defaulted; see [Profile.fromJson].
     'themeV': 2,
     'onboarded': onboarded,
+    'whatsNewSeen': whatsNewSeen,
     'upiId': upiId,
     'phone': phone,
     'payWith': payWith,
@@ -1261,6 +1287,7 @@ class Profile {
       (final name?, _) => ThemeMode.values.byName(name),
     },
     onboarded: j['onboarded'] as bool? ?? false,
+    whatsNewSeen: j['whatsNewSeen'] as String?,
     upiId: j['upiId'] as String?,
     phone: j['phone'] as String?,
     payWith: j['payWith'] as String?,

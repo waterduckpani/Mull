@@ -10,6 +10,7 @@ import '../../ui/page.dart';
 import '../../ui/sheet.dart';
 import '../../ui/tokens.dart';
 import '../../ui/widgets.dart';
+import '../groups/group_sheets.dart' show showSettleUp;
 import 'buy_in_sheet.dart';
 import 'count_flow.dart';
 
@@ -115,7 +116,7 @@ class _Live extends StatelessWidget {
     final buyIns = group.buyInsFor(game.id);
     final counted = {for (final x in group.cashOutsFor(game.id)) x.memberId: x.chips};
     final players = store.playersIn(group, game);
-    final inPlay = buyIns.fold(0, (s, b) => s + b.amount);
+    final inPlay = potOf(buyIns);
 
     return MullPage(
       glow: const GlowSpec(size: 440, top: -160, left: -150, right: null),
@@ -140,14 +141,22 @@ class _Live extends StatelessWidget {
             for (final id in players)
               if (group.memberById(id) case final m?)
                 () {
-                  final mine = buyIns.where((b) => b.memberId == id).toList();
+                  final mine = buyIns.where((b) => b.memberId == id && !b.isLoan).toList();
                   final total = mine.fold(0, (s, b) => s + b.amount);
+                  final borrowed = buyIns.where((b) => b.memberId == id && b.isLoan).toList();
+                  final lent = buyIns.where((b) => b.lenderId == id).fold(0, (s, b) => s + b.amount);
                   final name = store.shortName(m);
+                  String lender(String id) => switch (group.memberById(id)) {
+                    final m? => store.shortName(m),
+                    null => 'a friend',
+                  };
                   return _Seat(
                     key: ValueKey(id),
                     title: name,
                     detail: [
                       '${mine.length} ${mine.length == 1 ? 'buy-in' : 'buy-ins'} · ${inr(total)}',
+                      for (final b in borrowed) '${inr(b.amount)} from ${lender(b.lenderId!)}',
+                      if (lent > 0) 'lent ${inr(lent)}',
                       if (counted[id] case final chips?) 'cashed out ${inr((chips * game.buyIn / game.chipsPerBuyIn).round())}',
                     ].join(' · '),
                     onTap: () => _playerSheet(context, m),
@@ -201,6 +210,15 @@ class _Live extends StatelessWidget {
                   showBuyIn(context, group, game, memberId: m.id);
                 },
               ),
+              if (store.playersIn(group, game).length > 1)
+                SheetAction(
+                  'Chips from a friend',
+                  detail: 'Repaid in the result',
+                  onTap: () {
+                    Navigator.of(sheet).pop();
+                    showLoan(context, group, game, borrower: m.id);
+                  },
+                ),
               SheetAction(
                 'Cash out now',
                 detail: 'Count their stack',
@@ -211,7 +229,12 @@ class _Live extends StatelessWidget {
               ),
               for (final b in mine)
                 SheetAction(
-                  'Take off ${inr(b.amount)}',
+                  b.isLoan
+                      ? 'Take off ${inr(b.amount)} from ${switch (group.memberById(b.lenderId!)) {
+                          final l? => store.shortName(l),
+                          null => 'a friend',
+                        }}'
+                      : 'Take off ${inr(b.amount)}',
                   destructive: true,
                   onTap: () {
                     Navigator.of(sheet).pop();
@@ -246,26 +269,17 @@ class _Live extends StatelessWidget {
                   },
                 ),
             const SizedBox(height: 8),
-            // Only an admin can put a new name in the group; the server
-            // refuses the seat from anyone else, and a seat it refused used to
-            // hold the whole table's sync behind it.
-            if (group.youAreAdmin)
-              _NewName(
-                onSubmitted: (typed) {
-                  final seat = typed.trim().isEmpty ? null : store.addMember(group, typed.trim());
-                  if (seat == null) return;
-                  Navigator.of(sheet).pop();
-                  logBuyInWithUndo(context, group, game, seat.id);
-                },
-              )
-            else
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Text(
-                  'Someone new to the group? An admin can add them from People.',
-                  style: MullType.caption(sheet.c.ink3),
-                ),
-              ),
+            // Someone new sits down. While a game is on, anyone at the table
+            // can seat them, as a name with nobody behind it; the server
+            // allows exactly that (see 20261130125000_poker_loans.sql).
+            _NewName(
+              onSubmitted: (typed) {
+                final seat = typed.trim().isEmpty ? null : store.addMember(group, typed.trim());
+                if (seat == null) return;
+                Navigator.of(sheet).pop();
+                logBuyInWithUndo(context, group, game, seat.id);
+              },
+            ),
           ],
       ),
     );
@@ -319,7 +333,7 @@ class _Finished extends StatelessWidget {
       for (final e in group.expensesFor(game.id))
         for (final s in e.shares.entries) Transfer(from: s.key, to: e.payerId, amount: s.value),
     ];
-    final inPlay = group.buyInsFor(game.id).fold(0, (s, b) => s + b.amount);
+    final inPlay = potOf(group.buyInsFor(game.id));
 
     return MullPage(
       glow: const GlowSpec(size: 440, top: -160, left: -150, right: null),
@@ -354,7 +368,23 @@ class _Finished extends StatelessWidget {
           for (final t in payments)
             Padding(
               padding: const EdgeInsets.fromLTRB(Gutter.text, 10, Gutter.text, 0),
-              child: Text(paymentLine(store, group, t), style: ranade(15.5, color: c.ink)),
+              child: Row(
+                children: [
+                  Expanded(child: Text(paymentLine(store, group, t), style: ranade(15.5, color: c.ink))),
+                  // Yours to pay, and still open: settle it at the table rather
+                  // than from Overview later. Capped at what is left, since a
+                  // payment made since counts.
+                  if (group.you?.id == t.from && -group.pairBalanceWithYou(t.to) > 0)
+                    InlineButton(
+                      'Pay',
+                      height: 34,
+                      onTap: () {
+                        final open = -group.pairBalanceWithYou(t.to);
+                        showSettleUp(context, group, Transfer(from: t.from, to: t.to, amount: t.amount < open ? t.amount : open));
+                      },
+                    ),
+                ],
+              ),
             ),
           Footnote(
             'These amounts are from the end of the game. Overview includes later payments.',

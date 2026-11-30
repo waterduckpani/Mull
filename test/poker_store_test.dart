@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mull/data/models.dart';
+import 'package:mull/data/poker.dart';
 import 'package:mull/data/store.dart';
 
 /// Running a game from the store: start, buy in, count, finish, take it back.
@@ -226,5 +227,14 @@ void main() {
   test('notice kind travels', () {
     expect(NoticeKind.gameFinished.wire, 'game_finished');
     expect(NoticeKindWire.read('game_finished'), NoticeKind.gameFinished);
+  });
+  test('a loan at the table moves chips between two players, not money into the pot', () {
+    final (g, a, b, _) = table();
+    final game = store.startGame(g, players: [a.id, b.id]);
+    final loan = store.lendChips(g, game, from: a.id, to: b.id, amount: 200);
+    expect(loan.lenderId, a.id);
+    expect(stakesOf(g.buyInsFor(game.id)), {a.id: 300, b.id: 700});
+    expect(potOf(g.buyInsFor(game.id)), 1000);
+    expect(store.playersIn(g, game), [a.id, b.id]);
   });
 }

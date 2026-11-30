@@ -158,4 +158,20 @@ void main() {
       expect(r.payments.length, lessThanOrEqualTo(players.length - 1), reason: 'game $i');
     }
   });
+  test('chips lent at the table are repaid in the result, and are not money in', () {
+    // A throws B 200 chips mid-game. B's stack has A's 200 in it and owes
+    // them back, so the loan is not money into the pot.
+    final rows = [
+      ...bought({'A': [500], 'B': [500]}),
+      PokerBuyIn(gameId: 'g', memberId: 'B', amount: 200, loggedBy: 'A', lenderId: 'A'),
+    ];
+    final check = chipCheck(game(), rows, counted({'A': 100, 'B': 900}));
+    expect(check.chipsIn, 1000, reason: 'a loan is not money in');
+    expect(check.balanced, isTrue);
+    expect(stakesOf(rows), {'A': 300, 'B': 700});
+    expect(potOf(rows), 1000);
+    final r = settleGame(game(), rows, counted({'A': 100, 'B': 900}), seatOrder: seats);
+    expect(r.net, {'A': -200, 'B': 200});
+    expect(pays(r), ['A → B: 200']);
+  });
 }

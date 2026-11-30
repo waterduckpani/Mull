@@ -76,4 +76,6 @@ flutter {
 dependencies {
     implementation(platform("com.google.firebase:firebase-bom:35.1.0"))
     implementation("com.google.firebase:firebase-messaging")
+    // The Play referrer: a Mull link carries its code through an install.
+    implementation("com.android.installreferrer:installreferrer:2.2")
 }

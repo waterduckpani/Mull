@@ -75,7 +75,7 @@ split,bills,expenses,upi,roommates,flatmates,trip,rent,owe,friends,group,settle,
 1.3.0:
 
 > Poker nights, and a link that does the adding.
-> • Poker groups: buy-ins go on a tab, count the chips at the end, and Mull says who pays whom. Results land in the group like any other bill, so they settle over UPI and net off against everything else.
+> • Poker groups: buy-ins go on a tab, count the chips at the end, and Mull says who pays whom. A friend threw you a few chips? Log it as a loan and it is repaid in the result. Results land in the group like any other bill, so they settle over UPI and net off against everything else.
 > • Your link and QR code: anyone who opens it is your friend in one tap. Every group has a link too; whoever joins can take the seat that was waiting for them.
 > • Sign-up asks for your name first and your email last.
 > • Fixes: net-offs that would not sync, counts that could not be corrected, a crash when editing an expense on some Android phones, and a group that could get stuck after someone new sat down at the table.

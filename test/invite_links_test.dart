@@ -34,4 +34,11 @@ void main() {
     expect(InviteLinks.codeInText('mullapp.in/i/abcdefgh23'), 'abcdefgh23');
     expect(InviteLinks.codeInText('friend@example.com'), isNull);
   });
+  test('the code rides through a Play install as the referrer', () {
+    expect(InviteLinks.codeInReferrer('utm_source=whatsapp&i=abcdefgh23'), 'abcdefgh23');
+    expect(InviteLinks.codeInReferrer('i=ABCDEFGH23'), 'abcdefgh23');
+    expect(InviteLinks.codeInReferrer('utm_source=google-play&utm_medium=organic'), isNull);
+    expect(InviteLinks.codeInReferrer('i=short'), isNull);
+    expect(InviteLinks.codeInReferrer(''), isNull);
+  });
 }

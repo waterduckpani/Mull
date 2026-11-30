@@ -46,7 +46,7 @@ returns jsonb language sql stable security invoker set search_path = public as $
      ),
      'poker_buyins', (
        select jsonb_agg(to_jsonb(row_data)) from (
-         select t.id, t.game_id, t.member_id, t.amount, t.at, t.logged_by
+         select t.id, t.game_id, t.member_id, t.amount, t.at, t.logged_by, t.lender_member_id
            from public.poker_buyins t
           where t.group_id = g.id and t.deleted_at is null order by t.id
        ) row_data
@@ -69,3 +69,16 @@ returns jsonb language sql stable security invoker set search_path = public as $
 $$;
 revoke all on function public.ledger_revisions() from public, anon;
 grant execute on function public.ledger_revisions() to authenticated;
+
+-- Several ledgers in one request, in the order asked for; one the caller
+-- cannot see is simply left out. A first sign-in with forty groups was forty
+-- round trips.
+create function public.ledger_snapshots(targets uuid[])
+returns jsonb language sql stable security invoker set search_path = public as $$
+  select coalesce(jsonb_agg(s.ledger order by t.ord), '[]'::jsonb)
+    from unnest(targets) with ordinality as t(id, ord)
+    cross join lateral (select public.ledger_snapshot(t.id) as ledger) s
+   where s.ledger is not null;
+$$;
+revoke all on function public.ledger_snapshots(uuid[]) from public, anon;
+grant execute on function public.ledger_snapshots(uuid[]) to authenticated;

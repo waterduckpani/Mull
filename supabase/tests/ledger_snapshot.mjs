@@ -1,4 +1,4 @@
-import { as, done, expect, G1, SEAT, U, world } from './harness.mjs';
+import { as, done, expect, G1, G2, SEAT, U, world } from './harness.mjs';
 
 const db = await world();
 for (const [user, seat, count] of [[U.A, SEAT.A1, 600], [U.V, SEAT.V1, 407]]) {
@@ -17,4 +17,8 @@ await expect('a large ledger includes every expense and its shares', async () =>
     ledger.members.some(m => m.account?.name === 'Victim Real Name')];
 }, [1007, true, true]);
 await expect('an unrelated account has no snapshot', () => snapshot(U.F), null);
+await expect('several ledgers come in one call, in the order asked, with the ones you cannot see left out', async () => {
+  const rows = await as(db, U.V, `select public.ledger_snapshots(array['${G2}','${G1}','00000000-0000-0000-0000-00000000dead']::uuid[]) as ledgers`);
+  return rows[0].rows[0].ledgers.map((l) => l.id);
+}, [G2, G1]);
 done();

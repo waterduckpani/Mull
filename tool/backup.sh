@@ -41,6 +41,13 @@ for table in tables:
     print(f"{table}: {len(rows)} rows")
 PY
 rm "$stage/query.sql" "$stage/response.json"
+# The bills themselves, best effort: the tables are the record, the photos
+# are what people attached to it.
+if supabase storage cp -r ss:///receipts "$stage/receipts" --linked --experimental >/dev/null 2>&1; then
+  echo "receipts: $(find "$stage/receipts" -type f | wc -l | tr -d ' ') files"
+else
+  echo "receipts: not copied (supabase storage cp failed; tables are saved)"
+fi
 dest="$root/$(date +%Y-%m-%d-%H%M%S)-${stage##*.}"
 mv "$stage" "$dest"
 find "$root" -mindepth 1 -maxdepth 1 -type d -name '20[0-9][0-9]-*' -mtime +30 -exec rm -rf {} +

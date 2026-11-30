@@ -120,6 +120,7 @@ class HomeTabPage extends StatelessWidget {
                 },
               ),
               requests,
+              if (store.profile.whatsNewSeen != kWhatsNewVersion) const _WhatsNewCard(),
               if (cards.isNotEmpty) ...[
                 Eyebrow(
                   'Needs you · ${cards.length}',
@@ -318,16 +319,80 @@ class _Headline extends StatelessWidget {
         // exists only on this phone looks exactly like one everybody can see,
         // and the first anyone knew of the difference was "my group vanished".
         if (store.syncTrouble && store.hasPendingChanges)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(Gutter.text, 10, Gutter.text, 0),
-            child: Text(
-              LiveChannel.instance.connected.value
-                  ? "Some changes haven't synced yet. Mull keeps trying."
-                  : "Some changes haven't synced yet. They'll go up when you're back online.",
-              style: MullType.caption(c.ink3, size: 12),
+          Pressable(
+            onTap: store.pullNow,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(Gutter.text, 10, Gutter.text, 0),
+              child: Text(
+                syncNotice(store, online: LiveChannel.instance.connected.value),
+                style: MullType.caption(c.ink3, size: 12),
+              ),
             ),
           ),
       ],
+    );
+  }
+}
+
+/// Which ledgers are waiting to go up, and that a tap tries again. It used
+/// to say "some changes" with nothing to tap.
+@visibleForTesting
+String syncNotice(MullStore store, {required bool online}) {
+  final names = [for (final g in store.groups) if (g.hasPendingChanges) g.title];
+  final deleted = store.pendingGroupDeletes.length;
+  final what = switch (names.length) {
+    0 => deleted == 1 ? 'A deleted group' : 'Some changes',
+    1 => names.single,
+    2 => '${names[0]} and ${names[1]}',
+    _ => '${names[0]}, ${names[1]} and ${names.length - 2} more',
+  };
+  final one = names.length == 1 || (names.isEmpty && deleted == 1);
+  final tail = online ? 'Mull keeps trying. Tap to retry.' : "They'll go up when you're back online. Tap to retry.";
+  return "$what ${one ? "hasn't" : "haven't"} synced yet. $tail";
+}
+
+/// What changed since this phone last saw Mull, said once to someone who
+/// was here before. A new account never sees it: there is nothing to catch
+/// up on.
+class _WhatsNewCard extends StatelessWidget {
+  const _WhatsNewCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    final store = context.store;
+    Widget line(String title, String body) => Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: ranade(15, color: c.ink)),
+          const SizedBox(height: 2),
+          Text(body, style: MullType.caption(c.ink3)),
+        ],
+      ),
+    );
+    return Surface(
+      lift: Lift.card,
+      radius: 26,
+      margin: const EdgeInsets.fromLTRB(Gutter.card, 30, Gutter.card, 0),
+      padding: const EdgeInsets.fromLTRB(22, 20, 22, 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text("What's new in Mull", style: MullType.cardTitle(c.ink, size: 18)),
+          line('Your link and QR code', 'People → Add a friend. Anyone who opens it is your friend in one tap.'),
+          line('Group links', 'Every group has one. Whoever joins can take the seat that was waiting for them.'),
+          line('Poker nights', 'Pick Poker when you make a group: buy-ins on a tab, count the chips, Mull says who pays whom.'),
+          const SizedBox(height: 16),
+          InlineButton(
+            'Got it',
+            height: 44,
+            expand: true,
+            onTap: () => store.updateProfile((p) => p.whatsNewSeen = kWhatsNewVersion),
+          ),
+        ],
+      ),
     );
   }
 }

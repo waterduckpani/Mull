@@ -8,6 +8,8 @@ library;
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'session_store.dart';
+
 /// Where the project lives. Passed at build time:
 ///
 ///   flutter run --dart-define=SUPABASE_URL=https://xxx.supabase.co \
@@ -49,7 +51,16 @@ class Backend {
         // Supabase renamed this key; the dart-define keeps the older, more
         // widely documented name so the dashboard's own label still matches.
         publishableKey: BackendConfig.anonKey,
-        authOptions: const FlutterAuthClientOptions(authFlowType: AuthFlowType.pkce),
+        authOptions: FlutterAuthClientOptions(
+          authFlowType: AuthFlowType.pkce,
+          // The Keychain, carrying a session from plain preferences across
+          // once. The key is the one Supabase chose, so nothing is lost.
+          localStorage: MigratingSessionStorage(
+            secure: const SecureKeyValue(),
+            legacy: const PrefsKeyValue(),
+            key: 'sb-${Uri.parse(BackendConfig.url).host.split('.').first}-auth-token',
+          ),
+        ),
       );
       _ready = true;
     } catch (e) {

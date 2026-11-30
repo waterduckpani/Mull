@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mull/data/models.dart';
 import 'package:mull/data/remote/friends_service.dart';
 import 'package:mull/data/store.dart';
 import 'package:mull/screens/home/home_shell.dart';
@@ -150,5 +151,55 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byKey(const ValueKey('home-tab-people')).hitTestable(), findsOneWidget);
     expect(find.text('Accept').hitTestable(), findsOneWidget);
+  });
+  homeTest('the sync notice names the group and offers a retry', (t) async {
+    var pulls = 0;
+    final store = MullStore.memory()..loadSample();
+    store.onPullRequested = () async {
+      pulls++;
+      return true;
+    };
+    // Everything has been up once; then an edit in Goa fails to go.
+    for (final g in store.groups) {
+      store.ackRows(g, g.printed);
+      store.markGroupSynced(g);
+    }
+    final goa = store.groups.firstWhere((g) => g.name == 'Goa trip');
+    goa.expenses.first.amount += 1;
+    store.setSyncTrouble(true);
+    await pumpShell(t, store);
+    final notice = find.textContaining("Goa trip hasn't synced yet");
+    await t.scrollUntilVisible(notice, 300, scrollable: find.byType(Scrollable).first);
+    expect(notice, findsOneWidget);
+    expect(find.textContaining('Tap to retry'), findsOneWidget);
+    await t.tap(notice);
+    await t.pump();
+    expect(pulls, 1);
+  });
+
+  homeTest("what changed is said once to someone who was here before", (t) async {
+    final store = MullStore.memory()..loadSample();
+    // A file from before there was a "what's new".
+    store.profile.whatsNewSeen = null;
+    await pumpShell(t, store);
+    final card = find.text("What's new in Mull");
+    await t.scrollUntilVisible(card, 300, scrollable: find.byType(Scrollable).first);
+    expect(card, findsOneWidget);
+    for (var i = 0; i < 6 && find.text('Got it').hitTestable().evaluate().isEmpty; i++) {
+      await t.drag(find.byType(Scrollable).first, const Offset(0, -300));
+      await t.pumpAndSettle();
+    }
+    await t.tap(find.text('Got it'));
+    await t.pumpAndSettle();
+    expect(find.text("What's new in Mull"), findsNothing);
+    expect(store.profile.whatsNewSeen, kWhatsNewVersion);
+  });
+
+  homeTest('someone who signs up now has nothing to catch up on', (t) async {
+    final store = MullStore.memory()..completeOnboarding(name: 'New');
+    store.loadSample();
+    expect(store.profile.whatsNewSeen, kWhatsNewVersion);
+    await pumpShell(t, store);
+    expect(find.text("What's new in Mull"), findsNothing);
   });
 }

@@ -51,4 +51,12 @@ void main() {
     expect(alice.groups.single.name, 'Trip');
     expect(alice.profile.name, 'Alice');
   });
+  test('the receipts cache from before per-account folders is cleared on upgrade', () async {
+    final dir = await Directory.systemTemp.createTemp('mull-receipts');
+    addTearDown(() => dir.delete(recursive: true));
+    final stale = Directory('${dir.path}/receipts')..createSync();
+    File('${stale.path}/old.jpg').writeAsStringSync('x');
+    await MullStore.loadFrom(dir, owner: 'alice', scoped: true);
+    expect(stale.existsSync(), isFalse);
+  });
 }

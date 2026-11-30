@@ -193,4 +193,17 @@ await expect('nor forge the one-time pass that link joins use', () =>
 }
 await expect('signed out, nothing', () => q(db, `select public.open_invite_link('${fresh}')`), (r) => String(r).includes('sign in'));
 
+// The website asks what a link is, signed out, so a WhatsApp preview can say
+// who sent it: a first name, or a group's name, and nothing else.
+async function anon(sql) {
+  await db.exec('begin; set local role anon;');
+  try { const r = await db.exec(sql); await db.exec('commit'); return r; }
+  catch (e) { await db.exec('rollback'); throw e; }
+}
+const priya = await person('Priya Sharma');
+const plink = await call(priya, `public.my_invite_link()`);
+await expect('a preview names the sender by first name, signed out', () =>
+  anon(`select public.invite_preview('${plink}') as v`).then((r) => r[r.length - 1].rows[0].v), { kind: 'friend', name: 'Priya' });
+await expect('a dead link previews as gone', () =>
+  anon(`select public.invite_preview('nope') as v`).then((r) => r[r.length - 1].rows[0].v), { kind: 'gone' });
 done();

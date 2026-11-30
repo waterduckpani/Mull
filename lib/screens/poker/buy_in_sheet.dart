@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/money.dart';
 import '../../data/models.dart';
 import '../../data/store.dart';
+import '../../ui/icons.dart';
 import '../../ui/sheet.dart';
 import '../../ui/tokens.dart';
 import '../../ui/widgets.dart';
@@ -106,6 +108,105 @@ class _BuyInSheetState extends State<_BuyInSheet> {
                   : () {
                       logBuyInWithUndo(context, widget.group, widget.game, _who!, amount: amount);
                       Navigator.of(context).pop();
+                    },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// A friend throws someone chips from their own stack. Pick who, say how
+/// much, and it is on the table; the result repays it at the end.
+Future<void> showLoan(BuildContext context, Group group, PokerGame game, {required String borrower}) =>
+    showMullSheet<void>(context, fitContent: true, builder: (_) => _LoanSheet(group: group, game: game, borrower: borrower));
+
+class _LoanSheet extends StatefulWidget {
+  const _LoanSheet({required this.group, required this.game, required this.borrower});
+
+  final Group group;
+  final PokerGame game;
+  final String borrower;
+
+  @override
+  State<_LoanSheet> createState() => _LoanSheetState();
+}
+
+class _LoanSheetState extends State<_LoanSheet> {
+  String? _from;
+  final _amount = AmountController();
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.store;
+    final c = context.c;
+    final borrower = widget.group.memberById(widget.borrower);
+    final lenders = [
+      for (final id in store.playersIn(widget.group, widget.game))
+        if (id != widget.borrower) ?widget.group.memberById(id),
+    ];
+    final amount = _amount.amount;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SheetHeader('Chips for ${borrower == null ? 'them' : store.shortName(borrower)}'),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(30, 4, 30, 0),
+            child: Text('From whose stack?', style: MullType.caption(c.ink3)),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(30, 10, 30, 0),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final m in lenders)
+                  ChipButton(store.shortName(m), selected: _from == m.id, onTap: () => setState(() => _from = m.id)),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(30, 24, 30, 24),
+            child: BigField(
+              controller: _amount,
+              numeric: true,
+              hint: '₹',
+              onChanged: (_) => setState(() {}),
+              trailing: Text('worth of chips', style: ranade(11.5, color: c.ink3)),
+              help: const Text('Nothing is paid now. Whoever lent them gets it back in the result.'),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: PillButton(
+              amount == null ? 'Log it' : 'Log ${inr(amount)}',
+              glyph: MullGlyph.chips,
+              onTap: _from == null || amount == null || amount <= 0
+                  ? null
+                  : () {
+                      final from = widget.group.memberById(_from!);
+                      final loan = store.lendChips(widget.group, widget.game, from: _from!, to: widget.borrower, amount: amount);
+                      HapticFeedback.mediumImpact();
+                      Navigator.of(context).pop();
+                      Toast.show(
+                        context,
+                        '${from == null ? 'A friend' : store.shortName(from)} lent '
+                        '${borrower == null ? 'them' : store.shortName(borrower)} ${inr(loan.amount)}',
+                        action: 'Undo',
+                        onAction: () => store.removeBuyIn(widget.group, loan),
+                      );
                     },
             ),
           ),

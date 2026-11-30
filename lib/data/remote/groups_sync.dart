@@ -15,6 +15,7 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models.dart';
+import '../poker.dart';
 import '../store.dart';
 import 'auth_service.dart';
 import 'backend.dart';
@@ -106,6 +107,14 @@ class GroupsSync {
 
   Future<bool?> _hasPoker() async =>
       _poker == true ? true : _poker = await _probe(() => _client.from('poker_games').select('id').limit(1));
+
+  /// Whether the 2026-11-30 loans migration is in: chips a friend lent, as a
+  /// buy-in with a lender. A loan is never sent to a server without it, or it
+  /// would land as a plain buy-in and count as money in.
+  bool? _loans;
+
+  Future<bool?> _hasLoans() async =>
+      _loans == true ? true : _loans = await _probe(() => _client.from('poker_buyins').select('lender_member_id').limit(1));
 
   /// True if the query works, false if Postgres says the table or column does
   /// not exist, and null for anything else — no signal, an expired token —
@@ -261,6 +270,7 @@ class GroupsSync {
     if (await _hasRemoval() == null) return false;
     final poker = await _hasPoker();
     if (poker == null) return false;
+    if (poker && await _hasLoans() == null) return false;
     try {
       final revs = await _revisions();
       if (revs == null) {
@@ -295,15 +305,13 @@ class GroupsSync {
           groups.addAll(await _fetch(batch, extended: extended, settlementExtras: settlementExtras));
           continue;
         }
-        for (final id in batch) {
+        for (final row in await _snapshotsOf(batch)) {
           if (!stillTheirs()) return false;
-          final row = await _client.rpc('ledger_snapshot', params: {'target': id});
-          if (row == null) continue;
           try {
-            groups.add(_group(row as Map<String, dynamic>, pulledFor));
+            groups.add(_group(row, pulledFor));
           } catch (e) {
             // Leave this group's revision untouched so a later pull retries.
-            debugPrint('mull: unreadable ledger $id ($e)');
+            debugPrint('mull: unreadable ledger ${row['id']} ($e)');
             complete = false;
           }
         }
@@ -331,6 +339,30 @@ class GroupsSync {
       debugPrint('mull: pull failed ($e)');
       return false;
     }
+  }
+
+  /// Whether the server takes several ids in one call. A server from before
+  /// ledger_snapshots() is asked one group at a time, as every pull used to.
+  bool _batched = true;
+
+  /// The snapshots of [ids], at most forty, in one request where the server
+  /// allows it. A group the caller cannot see is simply not in the answer.
+  Future<List<Map<String, dynamic>>> _snapshotsOf(List<String> ids) async {
+    if (_batched) {
+      try {
+        final rows = await _client.rpc('ledger_snapshots', params: {'targets': ids}) as List;
+        return [for (final row in rows) row as Map<String, dynamic>];
+      } on PostgrestException catch (e) {
+        if (e.code != 'PGRST202' && e.code != '42883') rethrow;
+        _batched = false;
+      }
+    }
+    final out = <Map<String, dynamic>>[];
+    for (final id in ids) {
+      final row = await _client.rpc('ledger_snapshot', params: {'target': id});
+      if (row != null) out.add(row as Map<String, dynamic>);
+    }
+    return out;
   }
 
   /// Every group this account can see, in the server's order, with its
@@ -393,7 +425,7 @@ class GroupsSync {
                         utr, claimed_at, confirmed_at${settlementExtras ? ', is_offset, deleted_at' : ''} )${_poker == true ? ''',
           poker_games ( id, name, started_at, ended_at, buy_in, chips_per_buy_in, chip_set, gap_split,
                         started_by, deleted_at ),
-          poker_buyins ( id, game_id, member_id, amount, at, logged_by, deleted_at ),
+          poker_buyins ( id, game_id, member_id, amount, at, logged_by, deleted_at${_loans == true ? ', lender_member_id' : ''} ),
           poker_cashouts ( id, game_id, member_id, chips, breakdown, at, logged_by, deleted_at )''' : ''}
         ''')
         .isFilter('deleted_at', null)
@@ -564,6 +596,7 @@ class GroupsSync {
             amount: (b['amount'] as num).toInt(),
             at: _instant(b['at']),
             loggedBy: b['logged_by'] as String? ?? '',
+            lenderId: b['lender_member_id'] as String?,
           ),
     ];
     final cashOuts = [
@@ -683,6 +716,8 @@ class GroupsSync {
     if (anchor == null) return false;
     final poker = await _hasPoker();
     if (poker == null || (!poker && group.poker != null)) return false;
+    final loans = poker ? await _hasLoans() : false;
+    if (loans == null) return false;
 
     final printed = group.printed;
     bool dirty(String key) => group.isDirty(key, printed[key]!);
@@ -849,7 +884,10 @@ class GroupsSync {
             'chip_set': [for (final c in g.chipSet) c.toJson()], 'started_by': g.startedBy,
           }, ignoreDuplicates: true);
         }
-        final buyIns = [for (final b in group.buyIns) if (dirty('pb:${b.id}')) b];
+        // A loan waits for a server that knows what one is; sent without its
+        // lender it would be money in.
+        final buyIns = [for (final b in group.buyIns) if (dirty('pb:${b.id}') && (loans || !b.isLoan)) b];
+        if (!loans && group.buyIns.any((b) => b.isLoan && dirty('pb:${b.id}'))) _store.setSyncTrouble(true);
         if (buyIns.isNotEmpty) {
           await _upsertLiveRows('poker_buyins', [
             for (final b in buyIns)
@@ -861,6 +899,7 @@ class GroupsSync {
                 'amount': b.amount,
                 'at': _stamp(b.at),
                 'logged_by': b.loggedBy,
+                if (loans) 'lender_member_id': b.lenderId,
                 if (fresh('pb:${b.id}')) 'deleted_at': null,
               },
           ]);
@@ -900,10 +939,9 @@ class GroupsSync {
       await _applyTombstones(group, extended: extended, settlementExtras: settlementExtras, poker: poker);
       for (final game in finishes) {
         if (game.live || group.gameById(game.id) == null) continue;
-        final stakes = <String, int>{};
-        for (final b in group.buyInsFor(game.id)) {
-          stakes[b.memberId] = (stakes[b.memberId] ?? 0) + b.amount;
-        }
+        // As the server counts them: a loan is the borrower's stake and the
+        // lender's, not money in.
+        final stakes = stakesOf(group.buyInsFor(game.id));
         final results = group.expensesFor(game.id);
         final outcome = await _client.rpc('finish_poker_game', params: {
           'target': game.id,

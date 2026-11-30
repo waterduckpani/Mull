@@ -28,10 +28,27 @@ class ChipCheck {
   bool get balanced => gapChips == 0;
 }
 
+/// What each player has at stake, in rupees: their buy-ins, plus chips a
+/// friend lent them, less chips they lent out. A loan moves chips between
+/// two stacks and is repaid in the result; it is not money into the pot.
+Map<String, int> stakesOf(Iterable<PokerBuyIn> buyIns) {
+  final stakes = <String, int>{};
+  for (final b in buyIns) {
+    stakes.update(b.memberId, (v) => v + b.amount, ifAbsent: () => b.amount);
+    if (b.lenderId case final lender?) {
+      stakes.update(lender, (v) => v - b.amount, ifAbsent: () => -b.amount);
+    }
+  }
+  return stakes;
+}
+
+/// Money in: every buy-in that was not a loan.
+int potOf(Iterable<PokerBuyIn> buyIns) => buyIns.where((b) => !b.isLoan).fold(0, (s, b) => s + b.amount);
+
 ChipCheck chipCheck(PokerGame game, List<PokerBuyIn> buyIns, List<PokerCashOut> cashOuts) {
   final stakes = buyIns.where((b) => b.gameId == game.id);
-  final players = stakes.map((b) => b.memberId).toSet();
-  final rupees = stakes.fold(0, (s, b) => s + b.amount);
+  final players = stakesOf(stakes).keys.toSet();
+  final rupees = potOf(stakes);
   final chipsIn = (rupees * game.chipsPerBuyIn / game.buyIn).round();
   final chipsOut = cashOuts.where((c) => c.gameId == game.id && players.contains(c.memberId)).fold(0, (s, c) => s + c.chips);
   return ChipCheck(
@@ -71,10 +88,7 @@ PokerResult settleGame(
   final ins = buyIns.where((b) => b.gameId == game.id).toList();
   final outs = {for (final c in cashOuts.where((c) => c.gameId == game.id)) c.memberId: c.chips};
 
-  final bought = <String, int>{};
-  for (final b in ins) {
-    bought.update(b.memberId, (v) => v + b.amount, ifAbsent: () => b.amount);
-  }
+  final bought = stakesOf(ins);
   final missing = bought.keys.where((p) => !outs.containsKey(p));
   if (missing.isNotEmpty) throw StateError('No count yet for ${missing.join(', ')}');
 
@@ -111,7 +125,7 @@ PokerResult settleGame(
     rem[p] = num % den;
     out[p] = (num - rem[p]!) ~/ den;
   }
-  final target = bought.values.fold(0, (s, v) => s + v);
+  final target = potOf(ins);
   var left = target - out.values.fold(0, (s, v) => s + v);
   final byRemainder = [...players]..sort((a, b) {
     final r = rem[b]!.compareTo(rem[a]!);

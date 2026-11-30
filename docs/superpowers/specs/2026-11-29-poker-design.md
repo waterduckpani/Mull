@@ -323,3 +323,20 @@ Bharat's first test of build 110 found:
   again.
 - **The finish ignores a count for a seat with no buy-in**, as the app does,
   so a stray count can never leave a game unfinishable.
+
+## Chips lent at the table (1 Dec 2026)
+
+Bharat: "if I run out of chips many times people won't buy in, their friend
+will throw them just enough for a blind". So a **loan** is a buy-in with a
+lender (`poker_buyins.lender_member_id`). No money goes in. The borrower's
+stake rises by it, the lender's falls by it, the pot does not change, and the
+result repays it on its own, because the lender's chips end up in the
+borrower's count. Logged from the player's row: "Chips from a friend" → who →
+how much. Rows say "₹200 from Kabir" and "lent ₹200". The finish on the
+server counts stakes the same way, so a stray count for a seat with no buy-in
+and a loan both come out right on every phone.
+
+Also from the same day: while a game is on, anyone at the table can seat a
+new name (the server allows a placeholder seat from any member of a group
+with a live game), and the finished game's payment lines carry Pay for the
+ones that are yours.

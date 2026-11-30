@@ -509,6 +509,16 @@ class MullStore extends ChangeNotifier {
     final legacy = File('${root.path}/mull.json');
     final dir = scoped ? Directory('${root.path}/accounts/${owner ?? 'signed-out'}') : root;
     await dir.create(recursive: true);
+    // Bills cached before per-account folders: a copy of a photo the server
+    // still has, in a place nothing reads any more.
+    final staleReceipts = Directory('${root.path}/receipts');
+    if (scoped && await staleReceipts.exists()) {
+      try {
+        await staleReceipts.delete(recursive: true);
+      } catch (e) {
+        debugPrint('mull: could not clear the old receipts cache ($e)');
+      }
+    }
     final file = File('${dir.path}/mull.json');
     final store = MullStore._(file);
     if (await file.exists()) {
@@ -694,7 +704,9 @@ class MullStore extends ChangeNotifier {
   void completeOnboarding({required String name}) {
     profile
       ..name = name.trim()
-      ..onboarded = true;
+      ..onboarded = true
+      // Nothing to catch up on: they are seeing all of it for the first time.
+      ..whatsNewSeen = kWhatsNewVersion;
     _renameYourSeats();
     _commit();
   }
@@ -1427,6 +1439,24 @@ class MullStore extends ChangeNotifier {
     _clearCount(group, game, memberId);
     _commitGroup(group);
     return buyIn;
+  }
+
+  /// A friend throws someone chips from their own stack. No money changes
+  /// hands now; the result repays it. The borrower is back in play, so a
+  /// count they had goes.
+  PokerBuyIn lendChips(Group group, PokerGame game, {required String from, required String to, required int amount}) {
+    final loan = PokerBuyIn(
+      gameId: game.id,
+      memberId: to,
+      amount: amount,
+      at: now(),
+      loggedBy: group.you!.id,
+      lenderId: from,
+    );
+    group.buyIns.add(loan);
+    _clearCount(group, game, to);
+    _commitGroup(group);
+    return loan;
   }
 
   void removeBuyIn(Group group, PokerBuyIn buyIn) {
@@ -2830,6 +2860,8 @@ class MullStore extends ChangeNotifier {
     profile
       ..name = profile.name.isEmpty ? 'Bharat' : profile.name
       ..onboarded = true
+      // A demo is seeing all of it for the first time.
+      ..whatsNewSeen = kWhatsNewVersion
       ..upiId ??= 'bharat@okhdfcbank';
 
     final today = dayOf(now());

@@ -274,6 +274,11 @@ class _RootState extends State<_Root> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_adoptAccount()));
     if (BackendConfig.isConfigured) {
+      // An install that came from a Mull link lands in the group once sign-up
+      // ends, like a link tapped with the app already on the phone.
+      unawaited(InviteLinks.fromInstallReferrer().then((code) {
+        if (code != null && mounted) setState(() => unawaited(StoreScope.read(context).rememberInvite(code)));
+      }));
       // The stream carries the link the app was opened with as well as any
       // that arrive while it is running.
       try {

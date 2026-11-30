@@ -43,6 +43,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         PushChannel.attach(flutterEngine.dartExecutor.binaryMessenger, this)
+        InstallReferrer.attach(flutterEngine.dartExecutor.binaryMessenger, this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "mull/upi").setMethodCallHandler { call, result ->
             when (call.method) {
                 "installed" -> result.success(upiPackages())

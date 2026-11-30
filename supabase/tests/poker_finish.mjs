@@ -37,4 +37,27 @@ await expect('reopening retires the entire result', async () => {
   return (await db.query('select count(*)::int n from public.expenses where deleted_at is null')).rows[0].n;
 }, 0);
 await expect('a corrected finish restores a complete outcome', () => finish(1200), 'published');
+// A loan at the table: V ran out and A threw them 200 chips. V ends on 900,
+// A on 100. A is down 200, not 400; V is up 200, not 400.
+const game2 = '40100000-0000-0000-0000-000000000002';
+const result2 = '40200000-0000-0000-0000-000000000002';
+await as(db, U.A, `
+  insert into public.poker_games(id,group_id,name,buy_in,chips_per_buy_in,started_by)
+    values ('${game2}','${G1}','Saturday',500,500,'${SEAT.A1}');
+  insert into public.poker_buyins(group_id,game_id,member_id,amount,at,lender_member_id) values
+    ('${G1}','${game2}','${SEAT.A1}',500,now(),null), ('${G1}','${game2}','${SEAT.V1}',500,now(),null),
+    ('${G1}','${game2}','${SEAT.V1}',200,now(),'${SEAT.A1}');
+  insert into public.poker_cashouts(id,group_id,game_id,member_id,chips,at)
+    values (gen_random_uuid(),'${G1}','${game2}','${SEAT.A1}',100,now()),
+           (gen_random_uuid(),'${G1}','${game2}','${SEAT.V1}',900,now());`);
+await expect('a loan counts against the lender and for the borrower', async () => {
+  const rows = await as(db, U.A, `select public.finish_poker_game('${game2}', now(),
+    '${JSON.stringify({ [SEAT.A1]: 300, [SEAT.V1]: 700 })}','${JSON.stringify({ [SEAT.A1]: 100, [SEAT.V1]: 900 })}', false,
+    '${JSON.stringify({ [SEAT.A1]: '40200000-0000-0000-0000-000000000003', [SEAT.V1]: result2 })}') as status`);
+  return rows[0].rows[0].status;
+}, 'published');
+await expect('the lender pays the borrower what they lost, not the loan as well', async () =>
+  (await db.query(`select e.payer_member_id payee, s.member_id payer, s.amount
+     from public.expense_shares s join public.expenses e on e.id = s.expense_id where e.game_id = '${game2}'`)).rows,
+  [{ payee: SEAT.V1, payer: SEAT.A1, amount: 200 }]);
 done();

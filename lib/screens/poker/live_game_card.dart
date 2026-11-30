@@ -27,7 +27,7 @@ class LiveGameCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.c;
     final store = context.store;
-    final inPlay = group.buyInsFor(game.id).fold(0, (s, b) => s + b.amount);
+    final inPlay = potOf(group.buyInsFor(game.id));
     final playing = store.playersIn(group, game).length;
     final line = '${gameLength(store.now().difference(game.startedAt))} · ${inr(inPlay)} in · $playing playing';
 

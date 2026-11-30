@@ -45,3 +45,18 @@
 ## Not done / later
 - Dynamic WhatsApp preview with the inviter's name (needs a server-rendered page; the card is generic).
 - Carrying a link through a fresh install automatically (the App Store drops it; the page asks for a re-tap).
+
+## Done after launch review (1 Dec 2026)
+- **WhatsApp preview with the inviter's name.** `/i/<code>` is served by a Vercel
+  function (`site-v3/api/invite.js`) that asks `invite_preview(code)`, an anon-callable RPC that
+  returns a first name or a group name and nothing else, and fills the title, the OG tags and the
+  heading. Vercel needs `SUPABASE_URL` and `SUPABASE_ANON_KEY`; without them the page is generic.
+- **Android opens the app from the page.** The page's "Open in Mull" is an `intent://` URL with the
+  package named, which Chrome hands to the app whether or not Android has verified our links, and
+  falls back to the page itself. The "Get Mull on Google Play" button carries the code in the Play
+  referrer; the app reads it once on first launch (`InstallReferrer.kt`, `mull/referrer`) and opens the
+  invite after sign-up. iOS still asks for a second tap: the App Store carries nothing across.
+- **Checking a phone's link verification:** `adb shell pm get-app-links in.mull.app` should list
+  www.mullapp.in as verified. If not, the installed build's signing certificate is not in
+  `.well-known/assetlinks.json`; Play App Signing's certificate is under Play Console → Setup → App
+  signing.

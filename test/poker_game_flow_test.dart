@@ -387,4 +387,42 @@ void main() {
     await t.pumpAndSettle();
     expect(find.bySemanticsLabel('Game options').hitTestable(), findsNothing);
   });
+  flowTest('chips from a friend are logged from the player row', (t) async {
+    final game = store.startGame(g, players: [me.id, rohan.id, kabir.id]);
+    await openGame(t, game);
+    await t.tap(find.text('Rohan'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Chips from a friend'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Kabir').last);
+    await t.enterText(find.byType(TextField).last, '200');
+    await t.pumpAndSettle();
+    await t.tap(find.text('Log ₹200'));
+    await t.pumpAndSettle();
+    final loan = g.buyInsFor(game.id).singleWhere((b) => b.lenderId != null);
+    expect((loan.memberId, loan.lenderId, loan.amount), (rohan.id, kabir.id, 200));
+    expect(find.textContaining('from Kabir'), findsOneWidget);
+    expect(find.textContaining('lent ₹200'), findsOneWidget);
+  });
+
+  flowTest('anyone can seat a new name while a game is on', (t) async {
+    me.role = MemberRole.member;
+    final game = store.startGame(g, players: [me.id, rohan.id]);
+    await openGame(t, game);
+    await t.tap(find.text('Add player'));
+    await t.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget, reason: 'the new-name field is there for a non-admin too');
+  });
+
+  flowTest('the finish screen lets you pay a winner there and then', (t) async {
+    final game = store.startGame(g, players: [me.id, rohan.id]);
+    store.countStack(g, game, me.id, 0);
+    store.countStack(g, game, rohan.id, 1000);
+    store.finishGame(g, game);
+    await openGame(t, game);
+    expect(find.text('Pay'), findsOneWidget, reason: 'you pay Rohan');
+    await t.tap(find.text('Pay'));
+    await t.pumpAndSettle();
+    expect(find.text('Mark as settled'), findsOneWidget);
+  });
 }

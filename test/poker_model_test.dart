@@ -98,4 +98,12 @@ void main() {
       ..add(Expense(description: 'Poker', amount: 400, payerId: a.id, shares: {b.id: 400}, gameId: 'g'));
     expect(g.total, 600);
   });
+  test('a loan travels with its lender, and a plain buy-in keeps the print it was acked with', () {
+    final plain = PokerBuyIn(gameId: 'g', memberId: 'b', amount: 500, loggedBy: 'a');
+    final loan = PokerBuyIn(gameId: 'g', memberId: 'b', amount: 200, loggedBy: 'a', lenderId: 'a');
+    expect(plain.syncPrint, ['g', 'b', 500].toString());
+    expect(loan.syncPrint, isNot(plain.syncPrint));
+    final back = PokerBuyIn.fromJson(jsonDecode(jsonEncode(loan.toJson())) as Map<String, dynamic>);
+    expect(back.lenderId, 'a');
+  });
 }
