@@ -17,6 +17,8 @@ import '../groups/group_sheets.dart';
 import '../groups/icon_picker.dart';
 import '../groups/recurring_sheets.dart';
 import '../people_sheet.dart';
+import '../poker/games_tab.dart';
+import '../poker/live_game_card.dart';
 import 'home_shell.dart';
 import 'empty_home.dart';
 import 'needs_you.dart';
@@ -85,6 +87,13 @@ class HomeTabPage extends StatelessWidget {
       for (final g in store.groups)
         for (final item in <Object>[...g.expenses, ...g.settlements]) (g, item),
     ]..sort((a, b) => newestFirst(ledgerMoment(a.$2), ledgerMoment(b.$2)));
+    // A poker night wrote one expense per winner; it is one thing that
+    // happened, so it is one row.
+    final seenGames = <String>{};
+    recent.removeWhere((x) => switch (x.$2) {
+      Expense(gameId: final id?) => !seenGames.add(id),
+      _ => false,
+    });
 
     const requests = FriendRequestsCard();
 
@@ -170,7 +179,18 @@ class _RecentRow extends StatelessWidget {
       null => 'Someone',
     };
 
+    final game = switch (item) {
+      Expense(gameId: final id?) => group.gameById(id),
+      _ => null,
+    };
     final (String title, String detail, int amount, String? under, VoidCallback onTap) = switch (item) {
+      Expense _ when game != null => (
+        game.name,
+        '${group.title} · poker',
+        group.expensesFor(game.id).fold(0, (s, e) => s + e.amount),
+        yourResult(group, game, group.you?.id),
+        () => openGame(context, group, game),
+      ),
       Expense e => (
         e.description,
         '${group.title} · ${e.payerId == group.you?.id ? 'you paid' : '${name(e.payerId)} paid'}',

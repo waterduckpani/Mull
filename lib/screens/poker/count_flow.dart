@@ -10,16 +10,24 @@ import '../../ui/page.dart';
 import '../../ui/sheet.dart';
 import '../../ui/tokens.dart';
 import '../../ui/widgets.dart';
+import 'chip_settings_sheet.dart';
 import 'game_screen.dart';
 
-/// "Chips add up ✓", "100 chips missing (₹100)", "60 extra chips (₹60)".
+/// "Stacks add up ✓", "₹100 missing", "₹60 too much": the stacks against
+/// what was paid in, in rupees.
 String checkLine(ChipCheck check) => switch (check.gapChips) {
-  0 => 'Chips add up ✓',
-  < 0 => '${-check.gapChips} chips missing (${inr(-check.gapRupees)})',
-  _ => '${check.gapChips} extra chips (${inr(check.gapRupees)})',
+  0 => 'Stacks add up ✓',
+  < 0 => '${inr(-check.gapRupees)} missing',
+  _ => '${inr(check.gapRupees)} too much',
 };
 
-String _colourName(String key) => '${key[0].toUpperCase()}${key.substring(1)}';
+/// A typed stack in rupees. "₹1,200", "1200" and "0" all read; empty is no
+/// count yet.
+int? _rupees(String typed) {
+  final digits = typed.replaceAll(RegExp(r'[^0-9]'), '');
+  return digits.isEmpty ? null : int.parse(digits);
+}
+
 
 /// The end of the night in two steps: count every stack, then see who pays
 /// whom and finish.
@@ -58,7 +66,7 @@ class _CountFlowState extends State<CountFlow> {
   /// typing in it: a count made on another phone lands here when it syncs.
   TextEditingController _field(PokerCashOut? counted, String id) {
     final field = _fields.putIfAbsent(id, TextEditingController.new);
-    final want = counted == null ? '' : '${counted.chips}';
+    final want = counted == null ? '' : inr(counted.chips);
     if (!(_focus[id]?.hasFocus ?? false) && field.text != want) {
       field.value = TextEditingValue(text: want, selection: TextSelection.collapsed(offset: want.length));
     }
@@ -71,7 +79,15 @@ class _CountFlowState extends State<CountFlow> {
     final group = store.groupById(widget.groupId);
     final game = group?.gameById(widget.gameId);
     if (group == null || game == null) return leaveIfGone(context);
-    return _step == 0 ? _count(context, group, game) : _results(context, group, game);
+    // Back from the results is back to the counts, on Android's back button
+    // as on the screen's own.
+    return PopScope(
+      canPop: _step == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) setState(() => _step = 0);
+      },
+      child: _step == 0 ? _count(context, group, game) : _results(context, group, game),
+    );
   }
 
   Widget _count(BuildContext context, Group group, PokerGame game) {
@@ -143,7 +159,8 @@ class _CountFlowState extends State<CountFlow> {
                     height: 34,
                     onTap: () {
                       HapticFeedback.selectionClick();
-                      _fields[m.id]?.text = '0';
+                      _fields[m.id]?.text = inr(0);
+                      FocusManager.instance.primaryFocus?.unfocus();
                       if (byColour) _byColour[m.id] = {for (final x in game.chipSet) x.colour: 0};
                       save(0, breakdown: byColour ? _byColour[m.id] : null);
                     },
@@ -155,25 +172,31 @@ class _CountFlowState extends State<CountFlow> {
             if (byColour)
               ..._steppers(context, game, m, name, counted, save)
             else
-              TextField(
+              KeyedSubtree(
                 key: ValueKey('count-${m.id}'),
-                controller: _field(counted, m.id),
-                focusNode: _focus.putIfAbsent(m.id, FocusNode.new),
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(7)],
-                style: excon(26, tracking: -.02, color: c.ink),
-                decoration: InputDecoration.collapsed(
-                  hintText: 'chips',
-                  hintStyle: excon(26, tracking: -.02, color: c.ink3.withValues(alpha: .55)),
+                child: TextField(
+                  controller: _field(counted, m.id),
+                  focusNode: _focus.putIfAbsent(m.id, FocusNode.new),
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [LengthLimitingTextInputFormatter(10)],
+                  // The number pad has no return key: a tap anywhere else
+                  // puts it away, or it sits over the rest of the table.
+                  onTapOutside: putKeyboardAway,
+                  style: excon(26, tracking: -.02, color: c.ink),
+                  cursorColor: c.ink,
+                  decoration: InputDecoration.collapsed(
+                    hintText: 'Stack worth ₹',
+                    hintStyle: excon(26, tracking: -.02, color: c.ink3.withValues(alpha: .55)),
+                  ),
+                  onChanged: (typed) {
+                    final rupees = _rupees(typed);
+                    if (rupees == null) {
+                      store.clearCount(group, game, m.id);
+                    } else {
+                      save(rupees);
+                    }
+                  },
                 ),
-                onChanged: (typed) {
-                  final chips = int.tryParse(typed);
-                  if (chips == null) {
-                    store.clearCount(group, game, m.id);
-                  } else {
-                    save(chips);
-                  }
-                },
               ),
           ],
         ),
@@ -213,7 +236,7 @@ class _CountFlowState extends State<CountFlow> {
           child: Row(
             children: [
               Expanded(
-                child: Text('${_colourName(chip.colour)} · ${chip.value}', style: ranade(14.5, color: c.ink2)),
+                child: Text('${colourName(chip.colour)} · ${inr(chip.value)}', style: ranade(14.5, color: c.ink2)),
               ),
               _Step(
                 label: 'Fewer ${chip.colour} for $name',
@@ -233,7 +256,7 @@ class _CountFlowState extends State<CountFlow> {
           ),
         ),
       const SizedBox(height: 6),
-      Text('$total', style: excon(26, tracking: -.02, color: c.ink)),
+      Text(inr(total), style: excon(26, tracking: -.02, color: c.ink)),
     ];
   }
 
@@ -289,7 +312,7 @@ class _CountFlowState extends State<CountFlow> {
         else ...[
           if (_split && !check.balanced)
             Footnote(
-              gapLine(check.gapChips, players.length),
+              gapLine(game, check.gapChips, players.length),
               padding: const EdgeInsets.fromLTRB(Gutter.text, 14, Gutter.text, 0),
             ),
           const Eyebrow('How it went', size: 10.5, tracking: .18, padding: EdgeInsets.fromLTRB(Gutter.text, 30, Gutter.text, 6)),

@@ -4,7 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mull/data/models.dart';
 import 'package:mull/data/store.dart';
 import 'package:mull/screens/groups/group_screen.dart';
+import 'package:mull/screens/groups/expense_sheet.dart';
 import 'package:mull/screens/groups/group_sheets.dart';
+import 'package:mull/screens/home/home_tab.dart';
 import 'package:mull/screens/poker/chip_settings_sheet.dart';
 import 'package:mull/screens/poker/game_screen.dart';
 import 'package:mull/ui/sheet.dart';
@@ -98,6 +100,25 @@ void main() {
     expect(find.byType(GameScreen), findsOneWidget);
   });
 
+  uiTest('a game result never opens as an editable expense', (t) async {
+    final game = played();
+    await pump(t, Builder(builder: (context) => Center(
+      child: TextButton(onPressed: () => showExpenseDetail(context, g, g.expensesFor(game.id).first), child: const Text('go')),
+    )));
+    await t.tap(find.text('go'));
+    await t.pumpAndSettle();
+    expect(find.text('Edit'), findsNothing);
+    expect(find.byType(GameScreen), findsOneWidget);
+  });
+
+  uiTest("Home's recent list shows a game once, as how it went for you", (t) async {
+    final game = played();
+    await pump(t, HomeTabPage(onStart: ({String? name, bool poker = false}) async {}));
+    expect(find.text(game.name), findsOneWidget);
+    expect(find.textContaining("you're down ₹1,000"), findsOneWidget);
+    expect(find.textContaining('Rohan paid'), findsNothing);
+  });
+
   uiTest('chip colours are set once and copied into later games', (t) async {
     final before = store.startGame(g, players: [me.id, rohan.id]);
     await pump(t, Builder(builder: (context) => Center(
@@ -105,7 +126,7 @@ void main() {
     )));
     await t.tap(find.text('go'));
     await t.pumpAndSettle();
-    await t.tap(find.text('Add a colour'));
+    await t.tap(find.text('Add a chip colour'));
     await t.pumpAndSettle();
     await t.tap(find.text('Red'));
     await t.pumpAndSettle();

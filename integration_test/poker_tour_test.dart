@@ -104,7 +104,20 @@ void main() {
     await shot(t, '04_whos_playing');
     await tapText(t, 'Next');
     await settle(t, 500);
-    await shot(t, '05_buy_in_rate');
+    await shot(t, '05_buy_in');
+    // Chip values: what each colour is worth, in rupees.
+    await tapText(t, 'Add a chip colour');
+    await tapText(t, 'Red');
+    await t.enterText(find.byKey(const ValueKey('chip-red')), '10');
+    await tapText(t, 'Add a chip colour');
+    await tapText(t, 'Black');
+    await t.enterText(find.byKey(const ValueKey('chip-black')), '100');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await settle(t, 600);
+    await shot(t, '05b_chip_values');
+    // This tour counts by total, so take them off again.
+    await tapText(t, 'Remove');
+    await tapText(t, 'Remove');
     await tapText(t, 'Start game');
     await settle(t, 1500);
     await shot(t, '06_live_game');

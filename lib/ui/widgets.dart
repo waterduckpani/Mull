@@ -1053,6 +1053,9 @@ class BigField extends StatelessWidget {
                   textInputAction: textInputAction,
                   onChanged: onChanged,
                   onSubmitted: onSubmitted,
+                  // The number pad has no return key, so without this the
+                  // only way out of it was to leave the screen.
+                  onTapOutside: numeric ? (_) => FocusManager.instance.primaryFocus?.unfocus() : null,
                   inputFormatters: [
                     LengthLimitingTextInputFormatter(
                       maxLength ??

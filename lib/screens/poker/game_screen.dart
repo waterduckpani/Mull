@@ -33,9 +33,11 @@ String upDown(int net) => switch (net) {
   _ => 'even',
 };
 
-/// What the count did with a gap, in one line: "100 chips short, split 3 ways".
-String gapLine(int gapChips, int players) =>
-    '${gapChips.abs()} chips ${gapChips < 0 ? 'short' : 'over'}, split $players ways';
+/// What the count did with a gap, in one line: "₹100 short, split 3 ways".
+String gapLine(PokerGame game, int gapChips, int players) {
+  final rupees = (gapChips.abs() * game.buyIn / game.chipsPerBuyIn).round();
+  return '${inr(rupees)} ${gapChips < 0 ? 'short' : 'over'}, split $players ways';
+}
 
 /// What a game's screens show once the game is gone: deleted on another
 /// phone, or the group left. Nothing, and the screen steps back on its own
@@ -129,7 +131,7 @@ class _Live extends StatelessWidget {
       children: [
         PageTitle(
           game.name,
-          subtitle: '${inr(game.buyIn)} buys ${game.chipsPerBuyIn} chips · ${inr(inPlay)} in',
+          subtitle: '${inr(game.buyIn)} buy-in · ${inr(inPlay)} in',
           padding: const EdgeInsets.fromLTRB(Gutter.text, 22, Gutter.text, 0),
         ),
         const SizedBox(height: 26),
@@ -146,7 +148,7 @@ class _Live extends StatelessWidget {
                     title: name,
                     detail: [
                       '${mine.length} ${mine.length == 1 ? 'buy-in' : 'buy-ins'} · ${inr(total)}',
-                      if (counted[id] case final chips?) 'out with $chips',
+                      if (counted[id] case final chips?) 'cashed out ${inr((chips * game.buyIn / game.chipsPerBuyIn).round())}',
                     ].join(' · '),
                     onTap: () => _playerSheet(context, m),
                     trailing: CircleButton(
@@ -325,7 +327,7 @@ class _Finished extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(Gutter.text, 22, Gutter.text, 0),
         ),
         if (game.gapSplit != 0)
-          Footnote(gapLine(game.gapSplit, players.length), padding: const EdgeInsets.fromLTRB(Gutter.text, 14, Gutter.text, 0)),
+          Footnote(gapLine(game, game.gapSplit, players.length), padding: const EdgeInsets.fromLTRB(Gutter.text, 14, Gutter.text, 0)),
         const Eyebrow('How it went', size: 10.5, tracking: .18, padding: EdgeInsets.fromLTRB(Gutter.text, 32, Gutter.text, 6)),
         CardRows(
           children: [

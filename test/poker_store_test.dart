@@ -55,6 +55,24 @@ void main() {
     expect(store.playersIn(g, game), [a.id, b.id, c.id]);
   });
 
+  test('a stack is counted in rupees, and chip values come with the game', () {
+    final (g, a, b, c) = table();
+    final game = store.startGame(g, players: [a.id, b.id], buyIn: 1000, chips: const [ChipColour('black', 100)]);
+    expect(game.buyIn, 1000);
+    expect(game.chipsPerBuyIn, 1000, reason: 'one unit counted is one rupee');
+    expect(game.chipSet.map((x) => '$x'), ['black:100']);
+    expect(g.poker!.chips.map((x) => '$x'), ['black:100'], reason: 'an admin starting it sets the group default');
+    expect(g.poker!.buyIn, 1000);
+  });
+
+  test("a member's chip values are for their game only", () {
+    final (g, a, b, c) = table();
+    g.you!.role = MemberRole.member;
+    final game = store.startGame(g, players: [a.id, b.id], chips: const [ChipColour('red', 5)]);
+    expect(game.chipSet.map((x) => '$x'), ['red:5']);
+    expect(g.poker!.chips, isEmpty);
+  });
+
   test('a buy-in after a count clears it', () {
     final (g, a, b, c) = table();
     final game = store.startGame(g, players: [a.id, b.id]);

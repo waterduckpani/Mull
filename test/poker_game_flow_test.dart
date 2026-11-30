@@ -4,10 +4,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mull/data/models.dart';
 import 'package:mull/data/poker.dart';
 import 'package:mull/data/store.dart';
+import 'package:mull/screens/poker/count_flow.dart';
 import 'package:mull/screens/poker/game_screen.dart';
 import 'package:mull/screens/poker/start_game_sheet.dart';
 import 'package:mull/ui/sheet.dart';
 import 'package:mull/ui/tokens.dart';
+import 'package:mull/ui/widgets.dart';
 
 /// A night at the table: start, rebuy, count, finish.
 void main() {
@@ -59,8 +61,11 @@ void main() {
     }
   });
 
-  Future<void> count(WidgetTester t, Member who, int chips) async {
-    await t.enterText(find.byKey(ValueKey('count-${who.id}')), '$chips');
+  Finder countField(Member who) =>
+      find.descendant(of: find.byKey(ValueKey('count-${who.id}')), matching: find.byType(TextField));
+
+  Future<void> count(WidgetTester t, Member who, int rupees) async {
+    await t.enterText(countField(who), '$rupees');
     await t.pumpAndSettle();
   }
 
@@ -116,7 +121,7 @@ void main() {
     await count(t, me, 1200);
     await count(t, rohan, 0);
     await count(t, kabir, 800);
-    expect(find.text('Chips add up ✓'), findsOneWidget);
+    expect(find.text('Stacks add up ✓'), findsOneWidget);
     await t.tap(find.text('Next'));
     await t.pumpAndSettle();
     expect(find.text('Rohan pays you ₹700'), findsOneWidget);
@@ -139,13 +144,13 @@ void main() {
     await count(t, me, 600);
     await count(t, rohan, 500);
     await count(t, kabir, 300);
-    expect(find.text('100 chips missing (₹100)'), findsOneWidget);
+    expect(find.text('₹100 missing'), findsOneWidget);
     await t.tap(find.text('Next'));
     await t.pumpAndSettle();
     expect(find.text('Finish'), findsNothing);
     await t.tap(find.text('Split it between everyone'));
     await t.pumpAndSettle();
-    expect(find.text('100 chips short, split 3 ways'), findsOneWidget);
+    expect(find.text('₹100 short, split 3 ways'), findsOneWidget);
     await t.tap(find.text('Finish'));
     await t.pumpAndSettle();
     expect(game.live, isFalse);
@@ -176,7 +181,7 @@ void main() {
     final counted = g.cashOutsFor(game.id).single;
     expect(counted.chips, 575);
     expect(counted.breakdown, {'red': 4, 'blue': 7});
-    expect(find.text('575'), findsOneWidget);
+    expect(find.text('₹575'), findsOneWidget);
   });
 
   flowTest('cashing out mid-game counts one stack and closes cleanly', (t) async {
@@ -214,8 +219,8 @@ void main() {
     // Kabir counted his own stack; a pull brings it here.
     store.countStack(g, game, kabir.id, 777);
     await t.pumpAndSettle();
-    expect(t.widget<TextField>(find.byKey(ValueKey('count-${kabir.id}'))).controller!.text, '777');
-    expect(t.widget<TextField>(find.byKey(ValueKey('count-${rohan.id}'))).controller!.text, '300');
+    expect(t.widget<TextField>(countField(kabir)).controller!.text, '₹777');
+    expect(t.widget<TextField>(countField(rohan)).controller!.text, '300', reason: 'still being typed');
   });
 
   flowTest('a colour count made on another phone shows up too', (t) async {
@@ -225,7 +230,7 @@ void main() {
     await toCount(t);
     store.countStack(g, game, rohan.id, 300, breakdown: {'red': 3});
     await t.pumpAndSettle();
-    expect(find.text('300'), findsOneWidget);
+    expect(find.text('₹300'), findsOneWidget);
   });
 
   flowTest('a game deleted on another phone closes here', (t) async {
@@ -262,6 +267,98 @@ void main() {
     await t.pumpAndSettle();
     expect(g.games, isEmpty);
     expect(find.text('the group'), findsOneWidget);
+  });
+
+  flowTest("who's playing is a stack of cards, not one block", (t) async {
+    await pump(
+      t,
+      Builder(
+        builder: (context) => Center(
+          child: TextButton(onPressed: () => showStartGame(context, g), child: const Text('go')),
+        ),
+      ),
+    );
+    await t.tap(find.text('go'));
+    await t.pumpAndSettle();
+    final you = t.getRect(find.ancestor(of: find.text('You'), matching: find.byType(SelectionRow)).first);
+    final next = t.getRect(find.ancestor(of: find.text('Rohan'), matching: find.byType(SelectionRow)).first);
+    expect(next.top - you.bottom, greaterThanOrEqualTo(8));
+  });
+
+  flowTest('chip values are set when starting, in rupees, and the game keeps them', (t) async {
+    me.role = MemberRole.member; // anyone at the table can start a game
+    PokerGame? started;
+    await pump(
+      t,
+      Builder(
+        builder: (context) => Center(
+          child: TextButton(onPressed: () async => started = await showStartGame(context, g), child: const Text('go')),
+        ),
+      ),
+    );
+    await t.tap(find.text('go'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Next'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('chips'), findsNothing, reason: 'no chip-count conversion any more');
+    await t.tap(find.text('Add a chip colour'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Red'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const ValueKey('chip-red')), '10');
+    await t.pumpAndSettle();
+    await pause(t);
+    await t.tap(find.text('Start game'));
+    await t.pumpAndSettle();
+    expect(started!.chipSet.map((c) => '$c'), ['red:10']);
+    expect(started!.chipsPerBuyIn, started!.buyIn, reason: 'a stack is counted in rupees');
+    expect(g.poker!.chips, isEmpty, reason: "a member's chips are for this game; only an admin's become the group's");
+  });
+
+  flowTest("the buy-in step can go back to who's playing", (t) async {
+    await pump(
+      t,
+      Builder(
+        builder: (context) => Center(
+          child: TextButton(onPressed: () => showStartGame(context, g), child: const Text('go')),
+        ),
+      ),
+    );
+    await t.tap(find.text('go'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Next'));
+    await t.pumpAndSettle();
+    await t.tap(find.bySemanticsLabel("Back to who's playing"));
+    await t.pumpAndSettle();
+    expect(find.text("Who's playing?"), findsOneWidget);
+  });
+
+  flowTest('back from the results goes to the counts, not out', (t) async {
+    final game = store.startGame(g, players: [me.id, rohan.id]);
+    await openGame(t, game);
+    await toCount(t);
+    await count(t, me, 500);
+    await count(t, rohan, 500);
+    await t.tap(find.text('Next'));
+    await t.pumpAndSettle();
+    expect(find.text('Who pays whom'), findsOneWidget);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(find.byType(CountFlow), findsOneWidget, reason: 'still counting');
+    expect(find.text('Who pays whom'), findsNothing);
+  });
+
+  flowTest('tapping outside a count puts the keyboard away', (t) async {
+    final game = store.startGame(g, players: [me.id, rohan.id]);
+    await openGame(t, game);
+    await toCount(t);
+    await t.tap(countField(rohan));
+    await t.pumpAndSettle();
+    bool typing() => t.widget<TextField>(countField(rohan)).focusNode!.hasFocus;
+    expect(typing(), isTrue);
+    await t.tapAt(t.getCenter(find.text('Count chips')));
+    await t.pumpAndSettle();
+    expect(typing(), isFalse);
   });
 
   flowTest('a rebuy can be undone', (t) async {

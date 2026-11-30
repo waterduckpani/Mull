@@ -13,6 +13,7 @@ import '../../data/store.dart';
 import '../../ui/sheet.dart';
 import '../../ui/tokens.dart';
 import '../../ui/widgets.dart';
+import '../poker/live_game_card.dart';
 import 'group_sheets.dart';
 import 'icon_picker.dart';
 import 'recurring_sheets.dart';
@@ -25,11 +26,18 @@ import 'recurring_sheets.dart';
 /// Tapping an expense used to open the edit form, which was the only place its
 /// note appeared, in a one-line field that showed the first few words. And
 /// somebody who had ₹500 put on them had no way to see what it was for.
-Future<void> showExpenseDetail(BuildContext context, Group group, Expense expense) => showMullSheet(
-  context,
-  height: 760,
-  builder: (_) => _ExpenseDetail(groupId: group.id, expenseId: expense.id),
-);
+Future<void> showExpenseDetail(BuildContext context, Group group, Expense expense) {
+  // A poker result is the game's to change, by reopening it. Its rows open the
+  // game from anywhere they appear: the ledger, Home, a person's history.
+  if (expense.gameId case final gameId?) {
+    if (group.gameById(gameId) case final game?) return openGame(context, group, game);
+  }
+  return showMullSheet(
+    context,
+    height: 760,
+    builder: (_) => _ExpenseDetail(groupId: group.id, expenseId: expense.id),
+  );
+}
 
 class _ExpenseDetail extends StatefulWidget {
   const _ExpenseDetail({required this.groupId, required this.expenseId});
