@@ -72,7 +72,15 @@ split,bills,expenses,upi,roommates,flatmates,trip,rent,owe,friends,group,settle,
 
 ## What's new (for later versions)
 
-First release.
+1.3.0:
+
+> Poker nights, and a link that does the adding.
+> • Poker groups: buy-ins go on a tab, count the chips at the end, and Mull says who pays whom. Results land in the group like any other bill, so they settle over UPI and net off against everything else.
+> • Your link and QR code: anyone who opens it is your friend in one tap. Every group has a link too; whoever joins can take the seat that was waiting for them.
+> • Sign-up asks for your name first and your email last.
+> • Fixes: net-offs that would not sync, counts that could not be corrected, a crash when editing an expense on some Android phones, and a group that could get stuck after someone new sat down at the table.
+
+Earlier: 1.2.2 was "Fixes, and a few reminders you can switch off." First release before that.
 
 ## Age rating
 
@@ -117,6 +125,8 @@ Notes (paste):
 > Mull never processes payments. "Pay" opens the device's UPI app (Google Pay, PhonePe and so on) with the details filled in, and the payment happens there. The demo people's UPI IDs end in @example, which no bank issues, so nothing can actually be paid.
 >
 > Account deletion: profile (top right) → Delete account.
+>
+> Poker groups keep score for a home game played with physical chips: who bought in for how much, and what each stack was worth at the end. Nothing is wagered or played in the app, no money is handled, and the result is an ordinary shared-expense entry that is settled outside the app over UPI like any other.
 >
 > Reporting and blocking: Friends (the people icon, top right) → ··· next to a person → Report or Block. Reports go to our moderation queue, and we review them within 24 hours.
 

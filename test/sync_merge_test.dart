@@ -506,5 +506,24 @@ void main() {
       expect(now().gameById(game.id)!.live, isTrue);
       expect(now().buyIns.where((b) => b.memberId == ghost.id), isEmpty);
     });
+    test("a game result edited on this phone takes the server's version back", () {
+      for (final m in now().members) {
+        store.countStack(now(), game, m.id, m.isYou ? 1000 : 0);
+      }
+      store.finishGame(now(), game);
+      pushed(store, now());
+      // An older build showed the result as an ordinary expense and let it
+      // be edited; the server refuses the edit, and this phone must not
+      // hold it forever.
+      final result = now().expensesFor(game.id).single;
+      result.amount = 999;
+      expect(now().hasPendingChanges, isTrue);
+      final server = serverCopy(now(), edit: (g) => g.expensesFor(game.id).single.amount = 500);
+
+      store.replaceGroups([server]);
+
+      expect(now().expensesFor(game.id).single.amount, 500);
+      expect(now().hasPendingChanges, isFalse);
+    });
   });
 }

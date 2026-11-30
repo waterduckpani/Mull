@@ -130,7 +130,13 @@ void main() {
     await shot(t, 'c06-ledger-note');
     await tapText(t, 'Dinner at Bombay Canteen');
     await shot(t, 'c07-expense-detail');
-    await tapText(t, 'Ask for the bill');
+    // Kabir paid and is not on Mull, so the ask goes out on WhatsApp; the
+    // in-app request is only offered when whoever paid can answer it.
+    if (find.text('Ask for the bill').evaluate().isNotEmpty) {
+      await tapText(t, 'Ask for the bill');
+    } else {
+      expect(find.text('Ask on WhatsApp'), findsOneWidget);
+    }
     await shot(t, 'c08-bill-asked');
     await dismissSheet(t);
   });
