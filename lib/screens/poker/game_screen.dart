@@ -246,14 +246,26 @@ class _Live extends StatelessWidget {
                   },
                 ),
             const SizedBox(height: 8),
-            if (group.youAreAdmin) _NewName(
-              onSubmitted: (typed) {
-                final seat = typed.trim().isEmpty ? null : store.addMember(group, typed.trim());
-                if (seat == null) return;
-                Navigator.of(sheet).pop();
-                logBuyInWithUndo(context, group, game, seat.id);
-              },
-            ),
+            // Only an admin can put a new name in the group; the server
+            // refuses the seat from anyone else, and a seat it refused used to
+            // hold the whole table's sync behind it.
+            if (group.youAreAdmin)
+              _NewName(
+                onSubmitted: (typed) {
+                  final seat = typed.trim().isEmpty ? null : store.addMember(group, typed.trim());
+                  if (seat == null) return;
+                  Navigator.of(sheet).pop();
+                  logBuyInWithUndo(context, group, game, seat.id);
+                },
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  'Someone new to the group? An admin can add them from People.',
+                  style: MullType.caption(sheet.c.ink3),
+                ),
+              ),
           ],
       ),
     );
@@ -365,11 +377,29 @@ class _Finished extends StatelessWidget {
         title: game.name,
         children: [
             if (payments.isNotEmpty) ...[
-              const Text('Changing this result removes its debts. These payments stay in the ledger '
-                  'and can leave money owed in the other direction.'),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Text(
+                  'Changing this result takes its debts out. These payments stay in the ledger '
+                  'and can leave money owed the other way.',
+                  style: MullType.caption(context.c.ink3),
+                ),
+              ),
               for (final row in payments)
-                Text('${group.memberById(row.fromId)?.name ?? 'Player'} → '
-                    '${group.memberById(row.toId)?.name ?? 'Player'} · ${inr(row.amount)} · ${row.status.name}'),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text(
+                    '${store.shortName(group.memberById(row.fromId) ?? Member(name: 'Someone'))} paid '
+                    '${store.shortName(group.memberById(row.toId) ?? Member(name: 'someone'))} ${inr(row.amount)}'
+                    '${switch (row.status) {
+                      SettlementStatus.pending => ' · not confirmed yet',
+                      SettlementStatus.disputed => ' · not received',
+                      SettlementStatus.confirmed => '',
+                    }}',
+                    style: ranade(14.5, color: context.c.ink2),
+                  ),
+                ),
+              const SizedBox(height: 8),
             ],
             SheetAction(
               'Reopen',

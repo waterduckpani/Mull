@@ -21,14 +21,23 @@ String checkLine(ChipCheck check) => switch (check.gapChips) {
   _ => '${inr(check.gapRupees)} too much',
 };
 
-/// A typed stack in rupees. "₹1,200", "1200" and "0" all read; empty is no
-/// count yet.
+/// A typed stack in rupees. "₹1,200", "1200", "1,20" (mid-edit) and "0" all
+/// read; empty, or anything that is not digits, is no count yet.
+///
+/// Lenient on purpose. The field is prefilled with "₹1,200" and every
+/// keystroke goes through here, so a strict shape refused the "₹1,20" that a
+/// backspace makes and the count could never be corrected in place.
 int? _rupees(String typed) {
-  final raw = typed.trim();
-  if (!RegExp(r'^₹?(?:[0-9]+|[0-9]{1,2}(?:,[0-9]{2})*,[0-9]{3})$').hasMatch(raw)) return null;
-  final value = int.tryParse(raw.replaceAll(RegExp('[₹,]'), ''));
+  final digits = typed.replaceAll(RegExp('[₹, ]'), '');
+  if (digits.isEmpty || !RegExp(r'^[0-9]+$').hasMatch(digits)) return null;
+  final value = int.tryParse(digits);
   return value != null && value <= kMaxAmount ? value : null;
 }
+
+/// What the stack field lets through while typing: a rupee sign, digits and
+/// commas, in any half-finished arrangement. The value is read by [_rupees].
+bool _typeable(String text) =>
+    RegExp(r'^₹?[0-9,]*$').hasMatch(text) && text.replaceAll(RegExp('[₹,]'), '').length <= 9;
 
 
 /// The end of the night in two steps: count every stack, then see who pays
@@ -187,8 +196,7 @@ class _CountFlowState extends State<CountFlow> {
                   controller: _field(counted, m.id),
                   focusNode: _focus.putIfAbsent(m.id, FocusNode.new),
                   keyboardType: TextInputType.number,
-                  inputFormatters: [TextInputFormatter.withFunction((old, next) =>
-                      next.text.isEmpty || _rupees(next.text) != null ? next : old)],
+                  inputFormatters: [TextInputFormatter.withFunction((old, next) => _typeable(next.text) ? next : old)],
                   // The number pad has no return key: a tap anywhere else
                   // puts it away, or it sits over the rest of the table.
                   onTapOutside: putKeyboardAway,
@@ -427,7 +435,7 @@ class _CountOneSheetState extends State<_CountOneSheet> {
           SheetHeader('Cash out ${store.shortName(widget.member)}'),
           Padding(
             padding: const EdgeInsets.fromLTRB(30, 12, 30, 24),
-            child: BigField(controller: _field, numeric: true, hint: 'chips', autofocus: true),
+            child: BigField(controller: _field, numeric: true, hint: 'Stack worth ₹', autofocus: true),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),

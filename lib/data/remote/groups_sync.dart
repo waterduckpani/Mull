@@ -791,49 +791,6 @@ class GroupsSync {
         landed([for (final m in members) 'm:${m.id}']);
       }
 
-      // Only the settlements that changed. Re-sending all of them re-sent
-      // every stale status this phone held, and the one that was not ours to
-      // move took the group's whole sync down with it.
-      //
-      // A new net-off between two accounts goes up through record_offsets()
-      // first, both halves at once; the upsert below then finds its row there.
-      // If that call fails, the offset waits for the next push rather than
-      // going up on its own, which the server would drop.
-      final waiting = <String>{};
-      final newOffsets = [
-        for (final s in group.settlements)
-          if (s.offset && fresh('s:${s.id}') && _betweenAccounts(group, s)) s,
-      ];
-      if (newOffsets.isNotEmpty) {
-        final recorded = await _recordOffsets();
-        waiting.addAll([for (final s in newOffsets) if (recorded != null && !recorded.contains(s.id)) s.id]);
-        if (waiting.isNotEmpty) _store.setSyncTrouble(true);
-      }
-      final settlements = [
-        for (final s in group.settlements)
-          if (dirty('s:${s.id}') && !waiting.contains(s.id)) s,
-      ];
-      if (settlements.isNotEmpty) {
-        await _upsertLiveRows('settlements', [
-          for (final s in settlements)
-            {
-              'id': s.id,
-              'group_id': group.id,
-              'from_member_id': s.fromId,
-              'to_member_id': s.toId,
-              'amount': s.amount,
-              'status': s.status.name,
-              'utr': s.utr,
-              if (settlementExtras) 'is_offset': s.offset,
-              'claimed_at': _stamp(s.date),
-              'claimed_by': me,
-              'confirmed_at': s.confirmedAt == null ? null : _stamp(s.confirmedAt!),
-              if (settlementExtras && fresh('s:${s.id}')) 'deleted_at': null,
-            },
-        ]);
-        landed([for (final s in settlements) 's:${s.id}']);
-      }
-
       // Schedules before the expenses that reference them, or the foreign key
       // on `recurring_id` has nothing to point at.
       final coupled = <String>{};
@@ -952,7 +909,9 @@ class GroupsSync {
           'target': game.id,
           'finished_at': _stamp(game.endedAt!),
           'expected_stakes': stakes,
-          'expected_counts': {for (final c in group.cashOutsFor(game.id)) c.memberId: c.chips},
+          // Players only, as the server counts them: a stray count for a seat
+          // with no buy-in is not part of the game.
+          'expected_counts': {for (final c in group.cashOutsFor(game.id)) if (stakes.containsKey(c.memberId)) c.memberId: c.chips},
           'split_gap': game.gapSplit != 0,
           'result_ids': {for (final id in stakes.keys) id: stableId('${game.id}|result|$id')},
         });
@@ -972,6 +931,55 @@ class GroupsSync {
         group.serverRev = null;
         unawaited(pull());
       }
+      // After the expenses and the poker finishes, on purpose: a net-off is
+      // written in the same commit as the expense (or game result) that opened
+      // the debt, and record_offsets() checks it against the open balance the
+      // server holds. Sent first, every offset was refused as exceeding a
+      // balance that was still on its way.
+      //
+      // Only the settlements that changed. Re-sending all of them re-sent
+      // every stale status this phone held, and the one that was not ours to
+      // move took the group's whole sync down with it.
+      //
+      // A new net-off between two accounts goes up through record_offsets()
+      // first, both halves at once; the upsert below then finds its row there.
+      // If that call fails, the offset waits for the next push rather than
+      // going up on its own, which the server would drop.
+      final waiting = <String>{};
+      final newOffsets = [
+        for (final s in group.settlements)
+          if (s.offset && fresh('s:${s.id}') && _betweenAccounts(group, s)) s,
+      ];
+      if (newOffsets.isNotEmpty) {
+        final recorded = await _recordOffsets();
+        waiting.addAll([for (final s in newOffsets) if (recorded != null && !recorded.contains(s.id)) s.id]);
+        if (waiting.isNotEmpty) _store.setSyncTrouble(true);
+      }
+      final settlements = [
+        for (final s in group.settlements)
+          if (dirty('s:${s.id}') && !waiting.contains(s.id)) s,
+      ];
+      if (settlements.isNotEmpty) {
+        await _upsertLiveRows('settlements', [
+          for (final s in settlements)
+            {
+              'id': s.id,
+              'group_id': group.id,
+              'from_member_id': s.fromId,
+              'to_member_id': s.toId,
+              'amount': s.amount,
+              'status': s.status.name,
+              'utr': s.utr,
+              if (settlementExtras) 'is_offset': s.offset,
+              'claimed_at': _stamp(s.date),
+              'claimed_by': me,
+              'confirmed_at': s.confirmedAt == null ? null : _stamp(s.confirmedAt!),
+              if (settlementExtras && fresh('s:${s.id}')) 'deleted_at': null,
+            },
+        ]);
+        landed([for (final s in settlements) 's:${s.id}']);
+      }
+
       _store.markGroupSynced(group);
       if (!_store.hasPendingChanges) _store.setSyncTrouble(false);
       return true;

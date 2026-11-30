@@ -258,11 +258,6 @@ begin
 end;
 $$;
 
--- A second live table cannot be routed unambiguously by the app. Existing
--- conflicts require reconciliation before this index can be deployed.
-create unique index poker_one_live_game on public.poker_games(group_id)
-  where deleted_at is null and ended_at is null;
-
 -- Tie result rows to a game in their own ledger, including legacy writers.
 create unique index poker_game_group_key on public.poker_games(id, group_id);
 alter table public.expenses add constraint poker_expense_group_fk

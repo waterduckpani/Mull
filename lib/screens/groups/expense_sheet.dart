@@ -105,9 +105,19 @@ class _ExpenseDetailState extends State<_ExpenseDetail> {
     final canAsk = store.canRequestReceipt(group, expense);
     final askOffMull = store.canAskOffMull(group, expense);
 
+    // Taken now, while this sheet is alive. [run] closes the sheet and then
+    // opens the next thing, and with animations off (a developer setting on
+    // Android, and a battery one) the sheet is torn down within a frame, so
+    // its own context is dead by the time the next sheet asks for a
+    // navigator. The overlay's context belongs to the app and outlives it.
+    final overlay = Overlay.of(context, rootOverlay: true);
+    final host = overlay.context;
+
     void run(VoidCallback action) {
       Navigator.of(context).pop();
-      Future.delayed(const Duration(milliseconds: 160), action);
+      Future.delayed(const Duration(milliseconds: 160), () {
+        if (host.mounted) action();
+      });
     }
 
     final shares = expense.shares.entries.where((e) => e.value > 0).toList()
@@ -214,20 +224,20 @@ class _ExpenseDetailState extends State<_ExpenseDetail> {
                 const SizedBox(height: 30),
                 CardRows(
                   children: [
-                    SheetAction('Edit', onTap: () => run(() => showAddExpense(context, group, existing: expense))),
+                    SheetAction('Edit', onTap: () => run(() => showAddExpense(host, group, existing: expense))),
                     if (schedule != null)
                       SheetAction(
                         'The schedule behind it',
                         detail: schedule.frequency.shortLabel,
-                        onTap: () => run(() => showRecurringEditor(context, group, existing: schedule)),
+                        onTap: () => run(() => showRecurringEditor(host, group, existing: schedule)),
                       ),
                     SheetAction(
                       'Delete',
                       destructive: true,
                       onTap: () => run(() {
                         store.removeExpense(group, expense);
-                        Toast.show(
-                          context,
+                        Toast.showOn(
+                          overlay,
                           'Deleted ${expense.description}',
                           action: 'Undo',
                           onAction: () => store.restoreExpense(group, expense),

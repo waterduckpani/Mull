@@ -28,6 +28,6 @@ jobs:
       - run: npm ci
       - name: Run database regression suites
         run: |
-          for suite in flows invites poker links admins nudges link_requests ledger_snapshot poker_finish recurring_commit; do
+          for suite in attacks flows invites poker links admins nudges link_requests ledger_snapshot poker_finish recurring_commit; do
             node "$suite.mjs"
           done

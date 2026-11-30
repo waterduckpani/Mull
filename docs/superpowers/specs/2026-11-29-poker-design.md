@@ -308,3 +308,18 @@ Bharat's first test of build 110 found:
   from Home and from the expense detail sheet; Home listed a game once per
   winner; the start sheet had no way back to step 1; and Android back on the
   results left counting.
+
+## Revised after the 30 Nov audit
+
+- **Two live tables stay allowed.** A unique index on live games was proposed
+  and dropped: two phones starting a game offline would have been refused on
+  sync with no way out. The app opens the live game it already has rather than
+  starting a second one from the same phone.
+- **A new name at the table is an admin's to add**, the same rule as People.
+  The server already refused the seat from anyone else, silently; the old app
+  then pushed buy-ins for a seat the server never had, and that group never
+  synced again. Non-admins see why, and a pull now drops any input or result
+  that names a seat the server does not hold, reopening the game to count
+  again.
+- **The finish ignores a count for a seat with no buy-in**, as the app does,
+  so a stray count can never leave a game unfinishable.

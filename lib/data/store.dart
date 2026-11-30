@@ -361,6 +361,31 @@ class MullStore extends ChangeNotifier {
       }
     }
 
+    // Rows naming a seat the server never accepted can never land, and they
+    // held a whole group's sync behind them: an older build acked a seat the
+    // server had silently dropped (a non-admin adding a name at the table),
+    // the seat went on the next pull, and its buy-ins stayed, refused on
+    // every push. Here the inputs go with the seat; a result that named it
+    // goes too, and its game comes back to counting.
+    final seats = {for (final m in members) m.id};
+    buyIns.removeWhere((b) => !seats.contains(b.memberId));
+    cashOuts.removeWhere((c) => !seats.contains(c.memberId));
+    final unseated = {
+      for (final e in expenses)
+        if (e.gameId != null && (!seats.contains(e.payerId) || e.shares.keys.any((id) => !seats.contains(id))))
+          e.gameId!,
+    };
+    if (unseated.isNotEmpty) {
+      expenses.removeWhere((e) => e.gameId != null && unseated.contains(e.gameId));
+      for (final g in games) {
+        if (unseated.contains(g.id)) {
+          g
+            ..endedAt = null
+            ..gapSplit = 0;
+        }
+      }
+    }
+
     // Into the group already held, not a new one. A sheet takes the group
     // when it opens and writes to it when you tap Add; a pull in between used
     // to swap in a fresh object, so the expense went onto a copy that was
@@ -501,7 +526,10 @@ class MullStore extends ChangeNotifier {
         final saved = jsonDecode(await legacy.readAsString()) as Map<String, dynamic>;
         old._fromJson(saved);
         final owners = old.groups.map((g) => g.you?.userId).nonNulls.toSet();
-        if (owners.length == 1 && owners.single == owner) {
+        // No owner tag at all means nothing was ever pulled: groups made
+        // offline, or none. Signing out used to wipe this file, so whatever is
+        // in it belongs to whoever is signing in now.
+        if (owners.isEmpty || (owners.length == 1 && owners.single == owner)) {
           store._fromJson(saved);
           await store.flush();
           await legacy.rename('${dir.path}/mull.pre-migration.json');

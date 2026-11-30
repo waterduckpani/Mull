@@ -21,7 +21,9 @@ begin
     raise exception 'this schedule is no longer available';
   end if;
 
-  if existing.id is null or existing.last_added_on is null or existing.last_added_on < r.last_added_on then
+  -- The same period again is an edit (the rent went up), not a replay: the
+  -- row is applied, and only a newer period on the server wins over it.
+  if existing.id is null or existing.last_added_on is null or existing.last_added_on <= r.last_added_on then
     insert into public.recurring_expenses(id,group_id,description,amount,payer_member_id,method,frequency,
       next_due,ends_on,paused,auto_add,last_added_on,anchor_day,created_by)
     values(r.id,r.group_id,r.description,r.amount,r.payer_member_id,r.method,r.frequency,

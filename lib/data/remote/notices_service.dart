@@ -89,8 +89,12 @@ class NoticesService {
     final owner = Backend.user?.id;
     if (owner == null) return null;
     final all = <Notified>[];
+    // A thousand is more inbox than anyone reads; past it the rest stays on
+    // the server. Unbounded, a busy account refetched its whole history on
+    // every reconnect.
+    const pages = 5;
     try {
-      while (Backend.user?.id == owner) {
+      while (Backend.user?.id == owner && all.length < pages * 200) {
         var query = Backend.client.from('notices').select(_columns).eq('recipient_id', owner);
         if (all.isNotEmpty) {
           final last = all.last;

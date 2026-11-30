@@ -117,4 +117,25 @@ void main() {
     await store.flush();
     await tester.binding.setSurfaceSize(null);
   });
+  testWidgets('a prefilled stack can be edited one character at a time', (tester) async {
+    final game = store.startGame(group, players: [host.id, guest.id]);
+    store.countStack(group, game, host.id, 1200);
+    await tester.binding.setSurfaceSize(const Size(600, 1100));
+    await tester.pumpWidget(StoreScope(store: store, child: MaterialApp(
+      theme: buildTheme(MullColors.dark), home: CountFlow(groupId: group.id, gameId: game.id),
+    )));
+    final field = find.byKey(ValueKey('count-${host.id}'));
+    await tester.tap(field);
+    await tester.pump();
+    // A backspace on "₹1,200" must show "₹1,20", not snap back to the old count.
+    await tester.enterText(field, '₹1,20');
+    await tester.pump();
+    final box = tester.widget<TextField>(find.descendant(of: field, matching: find.byType(TextField)));
+    expect(box.controller!.text, '₹1,20');
+    await tester.enterText(field, '₹1,250');
+    await tester.pump();
+    expect(group.cashOutsFor(game.id).singleWhere((c) => c.memberId == host.id).chips, 1250);
+    await store.flush();
+    await tester.binding.setSurfaceSize(null);
+  });
 }

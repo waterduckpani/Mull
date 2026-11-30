@@ -334,8 +334,11 @@ class _RootState extends State<_Root> {
       _savedDraft = resumeDraft && saved;
     });
     if (account == null || account.name.trim().isEmpty) return;
-    store.profile.upiId = account.upiId;
-    store.adoptAccount(name: account.name, upiId: account.upiId);
+    // The account's name wins. A UPI ID typed on the way in fills an account
+    // that never had one, and goes up to it; it used to be wiped here.
+    final hasUpi = (account.upiId ?? '').trim().isNotEmpty;
+    if (!hasUpi && upi != null && upi.isNotEmpty) unawaited(AuthService.saveProfile(upiId: upi));
+    store.adoptAccount(name: account.name, upiId: hasUpi ? account.upiId : upi);
   }
 
   /// The account this launch has already checked has a name on the server.

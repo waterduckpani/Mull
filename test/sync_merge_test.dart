@@ -463,5 +463,48 @@ void main() {
       expect(now().buyIns, hasLength(2));
       expect(now().acked['g'], isNot(now().groupPrint), reason: 'settings still need to reach a poker-capable server');
     });
+    test('inputs for a seat the server never accepted go with the seat', () {
+      final ghost = store.addMember(now(), 'Ghost')!;
+      // An older build acked the seat although the server had silently dropped it.
+      pushed(store, now());
+      store.logBuyIn(now(), game, ghost.id);
+      store.countStack(now(), game, ghost.id, 100);
+      final server = serverCopy(now(), edit: (g) {
+        g.members.removeWhere((m) => m.id == ghost.id);
+        g.buyIns.removeWhere((b) => b.memberId == ghost.id);
+        g.cashOuts.removeWhere((c) => c.memberId == ghost.id);
+      });
+
+      store.replaceGroups([server]);
+
+      expect(now().memberById(ghost.id), isNull);
+      expect(now().buyIns.where((b) => b.memberId == ghost.id), isEmpty);
+      expect(now().cashOuts.where((c) => c.memberId == ghost.id), isEmpty);
+      expect(now().hasPendingChanges, isFalse, reason: 'nothing left that the server would refuse');
+    });
+
+    test('a result naming a seat the server never accepted is dropped and the game reopened', () {
+      final ghost = store.addMember(now(), 'Ghost')!;
+      pushed(store, now());
+      store.logBuyIn(now(), game, ghost.id);
+      for (final m in now().members) {
+        store.countStack(now(), game, m.id, m.id == ghost.id ? 0 : 750);
+      }
+      store.finishGame(now(), game);
+      expect(now().expensesFor(game.id), isNotEmpty);
+      final server = serverCopy(now(), edit: (g) {
+        g.games.single.endedAt = null;
+        g.expenses.removeWhere((e) => e.gameId != null);
+        g.members.removeWhere((m) => m.id == ghost.id);
+        g.buyIns.removeWhere((b) => b.memberId == ghost.id);
+        g.cashOuts.removeWhere((c) => c.memberId == ghost.id);
+      });
+
+      store.replaceGroups([server]);
+
+      expect(now().expensesFor(game.id), isEmpty);
+      expect(now().gameById(game.id)!.live, isTrue);
+      expect(now().buyIns.where((b) => b.memberId == ghost.id), isEmpty);
+    });
   });
 }

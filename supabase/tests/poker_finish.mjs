@@ -10,6 +10,13 @@ await as(db, U.A, `
   insert into public.poker_cashouts(id,group_id,game_id,member_id,chips,at)
     values (gen_random_uuid(),'${G1}','${game}','${SEAT.A1}',1200,now()),
            (gen_random_uuid(),'${G1}','${game}','${SEAT.V1}',0,now());`);
+// A seat with a count but no buy-in: counted by mistake, or the buy-in was
+// taken off after the count. The client ignores it; so must the finish.
+const bystander = '20000000-0000-0000-0000-0000000000d1';
+await as(db, U.A, `
+  insert into public.members(id, group_id, name) values ('${bystander}','${G1}','Bystander');
+  insert into public.poker_cashouts(id,group_id,game_id,member_id,chips,at)
+    values (gen_random_uuid(),'${G1}','${game}','${bystander}',50,now());`);
 const finish = async (count, user = U.A, ids = { [SEAT.A1]: result }) => {
   const stakes = { [SEAT.A1]: 500, [SEAT.V1]: 500 };
   const counts = { [SEAT.A1]: count, [SEAT.V1]: 0 };

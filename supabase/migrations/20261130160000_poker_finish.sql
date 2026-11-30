@@ -65,7 +65,11 @@ begin
        where game_id = target and deleted_at is null group by member_id
     ) s;
   select jsonb_object_agg(member_id, chips), array_agg(chips::bigint order by member_id)
-    into counts, stack from public.poker_cashouts where game_id = target and deleted_at is null;
+    into counts, stack from public.poker_cashouts
+   where game_id = target and deleted_at is null
+     -- A count for a seat with no buy-in (counted by mistake, or the buy-in
+     -- taken off after the count) is not part of the game, as the app reads it.
+     and member_id in (select b.member_id from public.poker_buyins b where b.game_id = target and b.deleted_at is null);
   if stakes is null or counts is null or stakes is distinct from expected_stakes
      or counts is distinct from expected_counts or cardinality(stack) <> cardinality(seats)
      or exists (select 1 from unnest(seats) s where not counts ? s::text) then

@@ -40,4 +40,15 @@ void main() {
     expect(alice.groups.single.name, 'Trip');
     expect(alice.profile.name, 'Alice');
   });
+  test('an older ledger that was never pulled goes to whoever signs in first', () async {
+    final dir = await Directory.systemTemp.createTemp('mull-upgrade-offline');
+    addTearDown(() => dir.delete(recursive: true));
+    final old = await MullStore.loadFrom(dir);
+    old.completeOnboarding(name: 'Alice');
+    old.addGroup('Trip', ['Bob']);
+    await old.flush();
+    final alice = await MullStore.loadFrom(dir, owner: 'alice', scoped: true);
+    expect(alice.groups.single.name, 'Trip');
+    expect(alice.profile.name, 'Alice');
+  });
 }
