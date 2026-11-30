@@ -35,18 +35,18 @@ async function send(inviteId: string): Promise<string> {
     .from("invite_emails")
     .select("id, email, sender_id, kind, group_id, sent_at")
     .eq("id", inviteId)
-    .maybeSingle();
+    .maybeSingle().throwOnError();
   if (!invite) return "no such invite";
   if (invite.sent_at) return "already sent";
 
   // They may have signed up between the queue and now.
-  const { count } = await db.from("profiles").select("id", { count: "exact", head: true }).ilike("email", invite.email);
+  const { count } = await db.from("profiles").select("id", { count: "exact", head: true }).eq("email", invite.email).throwOnError();
   if (count) return "has an account now";
 
-  const { data: sender } = await db.from("profiles").select("name").eq("id", invite.sender_id).maybeSingle();
+  const { data: sender } = await db.from("profiles").select("name").eq("id", invite.sender_id).maybeSingle().throwOnError();
   let group: string | null = null;
   if (invite.kind === "group" && invite.group_id) {
-    const { data: g } = await db.from("groups").select("name, deleted_at").eq("id", invite.group_id).maybeSingle();
+    const { data: g } = await db.from("groups").select("name, deleted_at").eq("id", invite.group_id).maybeSingle().throwOnError();
     if (!g || g.deleted_at) return "group gone";
     group = (g.name ?? "").trim().slice(0, 60) || "a group";
   }
@@ -71,14 +71,19 @@ async function send(inviteId: string): Promise<string> {
     unsubscribe: unsub,
   });
 
+  const { count: optedOut } = await db.from("email_optouts")
+    .select("email", { count: "exact", head: true }).eq("email", invite.email).throwOnError();
+  if (optedOut) return "unsubscribed";
+
   const error = await sendMail({
     to: invite.email, subject, text, html, unsubscribe: unsub,
     idempotencyKey: `invite-${invite.id}`, tag: `invite_${invite.kind}`,
   });
   await db.from("invite_emails")
     .update(error ? { error } : { sent_at: new Date().toISOString(), error: null })
-    .eq("id", invite.id);
-  return error ?? "sent";
+    .eq("id", invite.id).throwOnError();
+  if (error) throw new Error(error);
+  return "sent";
 }
 
 Deno.serve(async (req) => {

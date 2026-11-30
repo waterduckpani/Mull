@@ -24,8 +24,10 @@ String checkLine(ChipCheck check) => switch (check.gapChips) {
 /// A typed stack in rupees. "₹1,200", "1200" and "0" all read; empty is no
 /// count yet.
 int? _rupees(String typed) {
-  final digits = typed.replaceAll(RegExp(r'[^0-9]'), '');
-  return digits.isEmpty ? null : int.parse(digits);
+  final raw = typed.trim();
+  if (!RegExp(r'^₹?(?:[0-9]+|[0-9]{1,2}(?:,[0-9]{2})*,[0-9]{3})$').hasMatch(raw)) return null;
+  final value = int.tryParse(raw.replaceAll(RegExp('[₹,]'), ''));
+  return value != null && value <= kMaxAmount ? value : null;
 }
 
 
@@ -78,7 +80,14 @@ class _CountFlowState extends State<CountFlow> {
     final store = context.store;
     final group = store.groupById(widget.groupId);
     final game = group?.gameById(widget.gameId);
-    if (group == null || game == null) return leaveIfGone(context);
+    if (group == null || game == null || !game.live) return leaveIfGone(context);
+    if (_step == 1) {
+      final counted = group.cashOutsFor(game.id).map((c) => c.memberId).toSet();
+      if (!store.playersIn(group, game).every(counted.contains)) {
+        _step = 0;
+        _split = false;
+      }
+    }
     // Back from the results is back to the counts, on Android's back button
     // as on the screen's own.
     return PopScope(
@@ -133,7 +142,7 @@ class _CountFlowState extends State<CountFlow> {
     final store = context.store;
     final c = context.c;
     final name = store.shortName(m);
-    final byColour = game.chipSet.isNotEmpty;
+    final byColour = game.chipSet.isNotEmpty && (counted == null || counted.breakdown != null);
 
     void save(int chips, {Map<String, int>? breakdown}) =>
         store.countStack(group, game, m.id, chips, breakdown: breakdown);
@@ -178,7 +187,8 @@ class _CountFlowState extends State<CountFlow> {
                   controller: _field(counted, m.id),
                   focusNode: _focus.putIfAbsent(m.id, FocusNode.new),
                   keyboardType: TextInputType.number,
-                  inputFormatters: [LengthLimitingTextInputFormatter(10)],
+                  inputFormatters: [TextInputFormatter.withFunction((old, next) =>
+                      next.text.isEmpty || _rupees(next.text) != null ? next : old)],
                   // The number pad has no return key: a tap anywhere else
                   // puts it away, or it sits over the rest of the table.
                   onTapOutside: putKeyboardAway,
@@ -224,7 +234,7 @@ class _CountFlowState extends State<CountFlow> {
 
     void move(String colour, int by) {
       final next = (counts[colour] ?? 0) + by;
-      if (next < 0) return;
+      if (next < 0 || total + by * game.chipSet.firstWhere((c) => c.colour == colour).value > kMaxAmount) return;
       setState(() => counts[colour] = next);
       save(game.chipSet.fold(0, (s, x) => s + (counts[x.colour] ?? 0) * x.value), breakdown: Map.of(counts));
     }
@@ -269,7 +279,7 @@ class _CountFlowState extends State<CountFlow> {
     final players = store.playersIn(group, game);
     final settled = check.balanced || _split;
     final result = settled
-        ? settleGame(game, buyIns, cashOuts, seatOrder: [for (final m in group.members) m.id], splitGap: _split)
+        ? settleGame(game, buyIns, cashOuts, seatOrder: [for (final m in group.members) m.id]..sort(), splitGap: _split)
         : null;
 
     return MullPage(
@@ -424,8 +434,11 @@ class _CountOneSheetState extends State<_CountOneSheet> {
             child: PillButton(
               'Save',
               onTap: () {
-                final chips = int.tryParse(_field.text.replaceAll(RegExp(r'[^0-9]'), ''));
-                if (chips == null) return;
+                final chips = _rupees(_field.text);
+                if (chips == null) {
+                  Toast.show(context, 'Enter a whole stack between 0 and ${inr(kMaxAmount)}.');
+                  return;
+                }
                 store.countStack(widget.group, widget.game, widget.member.id, chips);
                 Navigator.of(context).pop();
               },

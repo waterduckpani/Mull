@@ -50,17 +50,16 @@ class NoticesInbox extends ChangeNotifier {
     channel.connected.addListener(_onConnection);
     _auth = Backend.client.auth.onAuthStateChange.listen((state) async {
       final user = state.session?.user.id;
+      if (user == _loadedFor) return;
+      _generation++;
+      _loadedFor = user;
+      _loading = false;
+      _all.clear();
+      _readHere.clear();
+      arrived.value = null;
+      notifyListeners();
       if (user != null) {
-        // Once per account. A token refresh is the same person, and refetching
-        // the whole inbox for it every hour bought nothing.
-        if (user == _loadedFor) return;
-        _loadedFor = user;
         await refresh();
-      } else {
-        _loadedFor = null;
-        _all.clear();
-        _readHere.clear();
-        notifyListeners();
       }
     });
     if (Backend.isSignedIn) {
@@ -71,6 +70,9 @@ class NoticesInbox extends ChangeNotifier {
 
   /// The account whose inbox was last loaded.
   String? _loadedFor;
+  int _generation = 0;
+  int _request = 0;
+  bool _current(int generation) => generation == _generation && Backend.user?.id == _loadedFor;
 
   void _onNotice(Map<String, dynamic> row) {
     final Notified notice;
@@ -101,8 +103,11 @@ class NoticesInbox extends ChangeNotifier {
 
   Future<void> refresh() async {
     if (!Backend.isSignedIn) return;
+    final generation = _generation;
+    final request = ++_request;
     _loading = true;
     final fetched = await NoticesService.list();
+    if (!_current(generation) || request != _request) return;
     _loading = false;
     // No answer is not an empty inbox. Keep what is here.
     if (fetched == null) {
@@ -136,9 +141,9 @@ class NoticesInbox extends ChangeNotifier {
   /// notification centre go too — they are the same things, already read.
   Future<void> opened() async {
     unawaited(PushService.clearDelivered());
-    await markAllRead();
+    final generation = _generation;
     await refresh();
-    await markAllRead();
+    if (_current(generation)) await markAllRead();
   }
 
   /// Marks what is on screen as seen — both here and on the server, so the
@@ -147,7 +152,9 @@ class NoticesInbox extends ChangeNotifier {
     final fresh = [for (final n in _all) if (n.unread) n.id];
     // Plus any earlier mark that never reached the server.
     final ids = {...fresh, ..._readHere.keys}.toList();
-    if (ids.isEmpty) return;
+    if (_all.isEmpty) return;
+    final generation = _generation;
+    final cutoff = _all.map((n) => n.at).reduce((a, b) => a.isAfter(b) ? a : b);
     final at = DateTime.now();
     for (final id in fresh) {
       _readHere[id] = at;
@@ -157,7 +164,7 @@ class NoticesInbox extends ChangeNotifier {
     }
     notifyListeners();
     // Kept in [_readHere] if this fails, so the next open sends it again.
-    if (await NoticesService.markRead(ids)) {
+    if (await NoticesService.markRead(cutoff) && _current(generation)) {
       for (final id in ids) {
         _readHere.remove(id);
       }
@@ -166,6 +173,7 @@ class NoticesInbox extends ChangeNotifier {
 
   @override
   void dispose() {
+    _generation++;
     unawaited(_auth?.cancel());
     unawaited(_live?.cancel());
     LiveChannel.instance.connected.removeListener(_onConnection);

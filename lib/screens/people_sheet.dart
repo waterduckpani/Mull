@@ -317,12 +317,13 @@ class _SettleAcrossSheet extends StatefulWidget {
 class _SettleAcrossSheetState extends State<_SettleAcrossSheet> {
   late final AmountController _amount;
   final _focus = FocusNode();
-  Standing? _standing;
+  Standing? get _standing => _find(context);
+  late final bool? _initialDirection;
 
   @override
   void initState() {
     super.initState();
-    _standing = _find(context);
+    _initialDirection = _standing?.theyOweYou;
     // Prefilled with the whole thing, because clearing the debt is what most
     // people are here to do — and selected, so typing a part payment replaces
     // it rather than appending to it.
@@ -359,7 +360,12 @@ class _SettleAcrossSheetState extends State<_SettleAcrossSheet> {
   }
 
   void _record({String? utr}) {
-    final standing = _standing!;
+    final standing = _standing;
+    if (standing == null || standing.theyOweYou != _initialDirection || !_valid) {
+      Toast.show(context, 'The balance changed. Check the payment before recording it.');
+      return;
+    }
+    final open = _max;
     final store = context.readStore;
     final written = store.settleAcross(standing, amount: _value!, utr: utr);
     Navigator.of(context).pop();
@@ -370,11 +376,14 @@ class _SettleAcrossSheetState extends State<_SettleAcrossSheet> {
       return;
     }
     HapticFeedback.mediumImpact();
+    final recorded = written.fold(0, (sum, row) => sum + row.amount);
     Toast.show(
       context,
-      _value! == _max
+      written.any((row) => row.status == SettlementStatus.pending)
+          ? '${inr(recorded)} recorded · awaiting confirmation'
+          : recorded == open
           ? 'Settled with ${store.shortName(standing.member)}'
-          : '${inr(_value!)} recorded · ${inr(_max - _value!)} left',
+          : '${inr(recorded)} recorded · ${inr(open - recorded)} left',
     );
   }
 

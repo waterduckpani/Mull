@@ -11,13 +11,23 @@ import '../../ui/widgets.dart';
 /// table is one tap, and so is fixing the wrong one.
 void logBuyInWithUndo(BuildContext context, Group group, PokerGame game, String memberId, {int? amount}) {
   final store = context.readStore;
+  final previous = group.cashOutsFor(game.id).where((c) => c.memberId == memberId).firstOrNull;
   final buyIn = store.logBuyIn(group, game, memberId, amount: amount);
   final who = group.memberById(memberId);
   Toast.show(
     context,
     '${who == null ? 'Someone' : store.shortName(who)} bought in ${inr(buyIn.amount)}',
     action: 'Undo',
-    onAction: () => store.removeBuyIn(group, buyIn),
+    onAction: () {
+      if (store.groupById(group.id) != group || group.gameById(game.id)?.live != true) return;
+      final stakes = group.buyInsFor(game.id).where((b) => b.memberId == memberId);
+      if (!stakes.any((b) => b.id == buyIn.id)) return;
+      final restore = previous != null && stakes.length > 1 &&
+          !stakes.any((b) => b.id != buyIn.id && !b.at.isBefore(buyIn.at)) &&
+          !group.cashOutsFor(game.id).any((c) => c.memberId == memberId);
+      store.removeBuyIn(group, buyIn);
+      if (restore) store.countStack(group, game, memberId, previous.chips, breakdown: previous.breakdown);
+    },
   );
 }
 

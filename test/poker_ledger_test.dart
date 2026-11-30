@@ -134,6 +134,9 @@ void main() {
     await t.pumpAndSettle();
     expect(g.poker!.chips.map((c) => '$c'), ['red:100']);
     expect(before.chipSet, isEmpty, reason: 'a game already going keeps what it started with');
+    store.countStack(g, before, me.id, before.buyIn);
+    store.countStack(g, before, rohan.id, before.buyIn);
+    store.finishGame(g, before);
     final after = store.startGame(g, players: [me.id, rohan.id]);
     expect(after.chipSet.map((c) => '$c'), ['red:100']);
   });

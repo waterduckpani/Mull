@@ -22,17 +22,25 @@ const db = createClient(
 async function send(nudgeId: string): Promise<string> {
   const { data: nudge } = await db
     .from("nudges_sent")
-    .select("id, user_id, kind, title, body, channel, sent_at")
+    .select("id, user_id, group_id, kind, title, body, channel, sent_at")
     .eq("id", nudgeId)
-    .maybeSingle();
+    .maybeSingle().throwOnError();
   if (!nudge || nudge.channel !== "email") return "no such email nudge";
   if (nudge.sent_at) return "already sent";
 
-  const { data: person } = await db.from("profiles").select("email, nudges").eq("id", nudge.user_id).maybeSingle();
+  const { data: person } = await db.from("profiles").select("email, nudges").eq("id", nudge.user_id).maybeSingle().throwOnError();
   const to = (person?.email ?? "").trim().toLowerCase();
   if (!to || !person?.nudges) return "no address, or nudges off";
-  const { count } = await db.from("email_optouts").select("email", { count: "exact", head: true }).eq("email", to);
+  const { count } = await db.from("email_optouts").select("email", { count: "exact", head: true }).eq("email", to).throwOnError();
   if (count) return "unsubscribed";
+
+  if (nudge.group_id) {
+    const { count: seated } = await db.from("members")
+      .select("id, groups!inner(deleted_at)", { count: "exact", head: true })
+      .eq("group_id", nudge.group_id).eq("user_id", nudge.user_id)
+      .is("removed_at", null).is("groups.deleted_at", null).throwOnError();
+    if (!seated) return "left group";
+  }
 
   const unsub = await unsubscribeUrl("nudge-email", to);
   const { text, html } = render({
@@ -51,8 +59,9 @@ async function send(nudgeId: string): Promise<string> {
   });
   await db.from("nudges_sent")
     .update(error ? { error } : { sent_at: new Date().toISOString(), error: null })
-    .eq("id", nudge.id);
-  return error ?? "sent";
+    .eq("id", nudge.id).throwOnError();
+  if (error) throw new Error(error);
+  return "sent";
 }
 
 Deno.serve(async (req) => {

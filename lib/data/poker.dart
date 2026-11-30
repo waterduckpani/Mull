@@ -29,9 +29,11 @@ class ChipCheck {
 }
 
 ChipCheck chipCheck(PokerGame game, List<PokerBuyIn> buyIns, List<PokerCashOut> cashOuts) {
-  final rupees = buyIns.where((b) => b.gameId == game.id).fold(0, (s, b) => s + b.amount);
+  final stakes = buyIns.where((b) => b.gameId == game.id);
+  final players = stakes.map((b) => b.memberId).toSet();
+  final rupees = stakes.fold(0, (s, b) => s + b.amount);
   final chipsIn = (rupees * game.chipsPerBuyIn / game.buyIn).round();
-  final chipsOut = cashOuts.where((c) => c.gameId == game.id).fold(0, (s, c) => s + c.chips);
+  final chipsOut = cashOuts.where((c) => c.gameId == game.id && players.contains(c.memberId)).fold(0, (s, c) => s + c.chips);
   return ChipCheck(
     chipsIn: chipsIn,
     chipsOut: chipsOut,
@@ -77,7 +79,7 @@ PokerResult settleGame(
   if (missing.isNotEmpty) throw StateError('No count yet for ${missing.join(', ')}');
 
   final rank = _ranker(seatOrder);
-  final players = {...bought.keys, ...outs.keys}.toList()..sort(rank);
+  final players = bought.keys.toList()..sort(rank);
 
   final check = chipCheck(game, ins, cashOuts);
   if (!check.balanced && !splitGap) throw StateError('Chips are ${check.gapChips} off');
@@ -85,12 +87,17 @@ PokerResult settleGame(
   // Spread the gap one chip at a time, the odd ones going to the earliest
   // seats, so nobody is singled out for chips no one can account for.
   final chips = {for (final p in players) p: outs[p] ?? 0};
-  if (!check.balanced) {
-    final add = -check.gapChips;
-    final each = add ~/ players.length;
-    final odd = add - each * players.length;
-    for (var i = 0; i < players.length; i++) {
-      chips[players[i]] = chips[players[i]]! + each + (i < odd.abs() ? odd.sign : 0);
+  var gap = -check.gapChips;
+  while (gap != 0) {
+    final eligible = players.where((p) => gap > 0 || chips[p]! > 0).toList();
+    final each = gap ~/ eligible.length;
+    final odd = gap.remainder(eligible.length);
+    for (var i = 0; i < eligible.length; i++) {
+      final seat = eligible[i];
+      final change = each + (i < odd.abs() ? odd.sign : 0);
+      final applied = change < -chips[seat]! ? -chips[seat]! : change;
+      chips[seat] = chips[seat]! + applied;
+      gap -= applied;
     }
   }
 

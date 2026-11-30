@@ -35,6 +35,16 @@ class MullStore extends ChangeNotifier {
   Timer? _saveTimer;
 
   Profile profile = Profile();
+
+  String? _inviteCode;
+  DateTime? _inviteExpires;
+  String? get pendingInvite => _inviteExpires?.isAfter(now()) == true ? _inviteCode : null;
+
+  Future<void> rememberInvite(String? code) {
+    _inviteCode = code;
+    _inviteExpires = code == null ? null : now().add(const Duration(days: 7));
+    return flush();
+  }
   final List<Group> groups = [];
 
   /// Injectable for tests.
@@ -54,7 +64,7 @@ class MullStore extends ChangeNotifier {
 
   /// Asks the backend for everything again. Set alongside the push hooks; null
   /// in tests and in a signed-out app, where there is nothing to ask.
-  Future<void> Function()? onPullRequested;
+  Future<bool> Function()? onPullRequested;
 
   /// Tells the people a local change actually affects that it happened.
   ///
@@ -105,7 +115,10 @@ class MullStore extends ChangeNotifier {
   /// a tunnel reconnects silently and the events that happened meanwhile are
   /// simply gone. Anything that wants to be *sure* the screen is current (a
   /// resume, a pull-to-refresh, a poll) comes through here.
-  Future<void> pullNow() async => onPullRequested?.call();
+  Future<bool> pullNow() async {
+    final pull = onPullRequested;
+    return pull == null || await pull();
+  }
 
   /// Local edit first, network afterwards — the UI should never wait on a
   /// round trip to feel like it worked.
@@ -197,6 +210,34 @@ class MullStore extends ChangeNotifier {
 
   Group _merge(Group local, Group server, {required bool keepLocalSchedules, bool keepLocalPoker = false}) {
     final before = local.acked;
+    // A committed finish is authoritative. A phone that finished offline can
+    // have a completely different set of winners, including rows the server
+    // never saw. Those private predictions must not survive the merge.
+    final finished = {
+      for (final game in server.games)
+        if (!game.live && local.gameById(game.id)?.live == false) game.id,
+    };
+    if (!keepLocalPoker && finished.isNotEmpty) {
+      void preferServer<T>(List<T> ours, List<T> theirs, String prefix,
+          TombstoneKind kind, String Function(T) id, String? Function(T) game, String Function(T) print) {
+        final rows = theirs.where((r) => finished.contains(game(r))).toList();
+        final ids = rows.map(id).toSet();
+        ours.removeWhere((r) => finished.contains(game(r)) && !ids.contains(id(r)));
+        for (final r in ours.where((r) => finished.contains(game(r)))) {
+          before['$prefix:${id(r)}'] = print(r);
+        }
+        local.tombstones.removeWhere((t) => t.kind == kind && ids.contains(t.id));
+      }
+      preferServer(local.expenses, server.expenses, 'e', TombstoneKind.expense,
+          (e) => e.id, (e) => e.gameId, (e) => e.syncPrint);
+      preferServer(local.buyIns, server.buyIns, 'pb', TombstoneKind.pokerBuyIn,
+          (b) => b.id, (b) => b.gameId, (b) => b.syncPrint);
+      preferServer(local.cashOuts, server.cashOuts, 'pc', TombstoneKind.pokerCashOut,
+          (c) => c.id, (c) => c.gameId, (c) => c.syncPrint);
+      for (final id in finished) {
+        before['pg:$id'] = local.gameById(id)!.syncPrint;
+      }
+    }
     // A group synced by a version of Mull that kept no record of what the
     // server had. There is nothing to tell a local edit from a stale copy by,
     // so the server wins this once, which is what every pull used to do.
@@ -341,11 +382,6 @@ class MullStore extends ChangeNotifier {
     refill(local.games, games);
     refill(local.buyIns, buyIns);
     refill(local.cashOuts, cashOuts);
-    if (keepLocalPoker && local.poker != null) {
-      // The group row as the server has it, plus the settings it cannot hold,
-      // or the row would look unsent forever.
-      acked['g'] = [server.name, server.icon, local.poker!.print].toString();
-    }
     local.acked
       ..clear()
       ..addAll(acked);
@@ -440,8 +476,14 @@ class MullStore extends ChangeNotifier {
 
   // ---------------------------------------------------------------- lifecycle
 
-  static Future<MullStore> load() async {
-    final dir = await getApplicationSupportDirectory();
+  static Future<MullStore> load({String? owner, bool scoped = false}) async =>
+      loadFrom(await getApplicationSupportDirectory(), owner: owner, scoped: scoped);
+
+  @visibleForTesting
+  static Future<MullStore> loadFrom(Directory root, {String? owner, bool scoped = false}) async {
+    final legacy = File('${root.path}/mull.json');
+    final dir = scoped ? Directory('${root.path}/accounts/${owner ?? 'signed-out'}') : root;
+    await dir.create(recursive: true);
     final file = File('${dir.path}/mull.json');
     final store = MullStore._(file);
     if (await file.exists()) {
@@ -450,6 +492,22 @@ class MullStore extends ChangeNotifier {
       } catch (e) {
         debugPrint('mull: could not read store, starting fresh ($e)');
         await file.copy('${dir.path}/mull.corrupt.${DateTime.now().millisecondsSinceEpoch}.json');
+      }
+    } else if (scoped && owner != null && await legacy.exists()) {
+      // Older files contain no owner tag. A seat linked to the authenticated
+      // account is positive evidence. Preserve unidentifiable files for recovery.
+      final old = MullStore.memory();
+      try {
+        final saved = jsonDecode(await legacy.readAsString()) as Map<String, dynamic>;
+        old._fromJson(saved);
+        final owners = old.groups.map((g) => g.you?.userId).nonNulls.toSet();
+        if (owners.length == 1 && owners.single == owner) {
+          store._fromJson(saved);
+          await store.flush();
+          await legacy.rename('${dir.path}/mull.pre-migration.json');
+        }
+      } on FormatException catch (e) {
+        debugPrint('mull: legacy ledger could not be imported ($e)');
       }
     }
     return store;
@@ -475,6 +533,8 @@ class MullStore extends ChangeNotifier {
   /// back has to have somewhere to put them. Groups carry over untouched,
   /// which is the part that was ever shared with anyone.
   void _fromJson(Map<String, dynamic> j) {
+    _inviteCode = j['inviteCode'] as String?;
+    _inviteExpires = DateTime.tryParse(j['inviteExpires'] as String? ?? '');
     profile = Profile.fromJson((j['profile'] as Map).cast());
     groups
       ..clear()
@@ -544,6 +604,8 @@ class MullStore extends ChangeNotifier {
 
   Map<String, dynamic> toJson() => {
     'version': 2,
+    if (pendingInvite != null) 'inviteCode': pendingInvite,
+    if (pendingInvite != null) 'inviteExpires': _inviteExpires!.toUtc().toIso8601String(),
     'profile': profile.toJson(),
     'groups': groups.map((e) => e.toJson()).toList(),
     'pendingGroupDeletes': pendingGroupDeletes.toList(),
@@ -715,7 +777,7 @@ class MullStore extends ChangeNotifier {
       if (email != null && other.email != null) {
         return other.email!.toLowerCase() == email.toLowerCase();
       }
-      return other.name.trim().toLowerCase() == name.trim().toLowerCase();
+      return false;
     }).firstOrNull;
     if (existing != null) return existing;
 
@@ -909,7 +971,10 @@ class MullStore extends ChangeNotifier {
     final involved = group.expenses.any((e) => e.payerId == member.id || e.shares.containsKey(member.id));
     final settled = group.settlements.any((s) => s.fromId == member.id || s.toId == member.id);
     final scheduled = group.recurring.any((r) => r.payerId == member.id || r.shares.containsKey(member.id));
-    return involved || settled || scheduled;
+    return involved || settled || scheduled ||
+        group.games.any((g) => g.startedBy == member.id) ||
+        group.buyIns.any((b) => b.memberId == member.id) ||
+        group.cashOuts.any((c) => c.memberId == member.id);
   }
 
   /// What in the ledger stops [member] being taken out, in the words to say.
@@ -1050,6 +1115,9 @@ class MullStore extends ChangeNotifier {
     if (group.settlements.any((s) => s.status == SettlementStatus.pending && s.toId == you.id)) {
       return 'Someone says they paid you here. Confirm it or say it never '
           'arrived first. Nobody else can answer it once you have gone.';
+    }
+    if (group.buyIns.any((b) => b.memberId == you.id && group.gameById(b.gameId)?.live == true)) {
+      return 'Finish the current game before leaving.';
     }
     final othersOnMull = group.members.any((m) => !m.isYou && m.isLinked);
     if (you.isAdmin && group.admins.length < 2 && othersOnMull) {
@@ -1288,6 +1356,8 @@ class MullStore extends ChangeNotifier {
   /// time when an admin starts it. Anyone else's stay with their game: the
   /// group's settings are an admin's to change.
   PokerGame startGame(Group group, {required List<String> players, int? buyIn, List<ChipColour>? chips}) {
+    final current = group.games.where((g) => g.live).firstOrNull;
+    if (current != null) return current;
     final settings = group.poker ?? PokerSettings();
     final stake = buyIn ?? settings.buyIn;
     final chipSet = [for (final c in chips ?? settings.chips) if (c.value > 0) c];
@@ -1334,6 +1404,10 @@ class MullStore extends ChangeNotifier {
   void removeBuyIn(Group group, PokerBuyIn buyIn) {
     group.buyIns.removeWhere((b) => b.id == buyIn.id);
     _tombstone(group, buyIn.id, TombstoneKind.pokerBuyIn);
+    final game = group.gameById(buyIn.gameId);
+    if (game != null && !group.buyIns.any((b) => b.gameId == game.id && b.memberId == buyIn.memberId)) {
+      _clearCount(group, game, buyIn.memberId);
+    }
     _commitGroup(group);
   }
 
@@ -1393,11 +1467,12 @@ class MullStore extends ChangeNotifier {
   /// Throws, changing nothing, when a stack is not counted yet or the chips
   /// do not add up and [splitGap] was not chosen.
   List<Expense> finishGame(Group group, PokerGame game, {bool splitGap = false}) {
+    if (!game.live) return group.expensesFor(game.id);
     final result = settleGame(
       game,
       group.buyInsFor(game.id),
       group.cashOutsFor(game.id),
-      seatOrder: [for (final m in group.members) m.id],
+      seatOrder: [for (final m in group.members) m.id]..sort(),
       splitGap: splitGap,
     );
     game
@@ -1435,6 +1510,7 @@ class MullStore extends ChangeNotifier {
     _commitGroup(group);
     // One line each, about their own night. No expense notices: three
     // "Rohan added Poker" buzzes say less than "you're down ₹400, pay Kabir".
+    if (accountId?.call() != null) return posted; // Shared finishes notify from the committed transaction.
     for (final MapEntry(key: seat, value: net) in result.net.entries) {
       _tell(_gameNotice(group, game, seat, net, result.payments));
     }
@@ -2244,17 +2320,21 @@ class MullStore extends ChangeNotifier {
     onAskForReview?.call();
   }
 
-  void confirmSettlement(Group group, Settlement settlement) {
+  bool confirmSettlement(Group group, Settlement claim) {
+    final settlement = group.settlements.where((s) => s.id == claim.id).firstOrNull;
+    if (groupById(group.id) != group || settlement == null || settlement.syncPrint != claim.syncPrint ||
+         settlement.status == SettlementStatus.confirmed) {
+      return false;
+    }
     // Twice is a double tap, or a card still on screen after it was handled.
     // It used to send the payer the same notification each time.
-    if (settlement.status == SettlementStatus.confirmed) return;
     settlement
       ..status = SettlementStatus.confirmed
       ..confirmedAt = now();
     _commitGroup(group);
     _goodMoment();
     final payer = group.memberById(settlement.fromId);
-    if (payer == null) return;
+    if (payer == null) return true;
     _tell(
       Notice(
         to: _reachable(group, [settlement.fromId]),
@@ -2265,6 +2345,7 @@ class MullStore extends ChangeNotifier {
         amount: settlement.amount,
       ),
     );
+    return true;
   }
 
   /// "It turned up after all." Turns a dispute back into an open claim.
@@ -2274,22 +2355,32 @@ class MullStore extends ChangeNotifier {
   /// back was deleting the record entirely. A payment held up for two days and
   /// then found is an ordinary thing and should not cost anybody their
   /// evidence.
-  void reopenSettlement(Group group, Settlement settlement) {
-    if (settlement.status != SettlementStatus.disputed) return;
+  bool reopenSettlement(Group group, Settlement claim) {
+    final settlement = group.settlements.where((s) => s.id == claim.id).firstOrNull;
+    if (groupById(group.id) != group || settlement == null || settlement.syncPrint != claim.syncPrint ||
+         settlement.status != SettlementStatus.disputed) {
+      return false;
+    }
     settlement.status = SettlementStatus.pending;
     _commitGroup(group);
+    return true;
   }
 
   /// "I never got that." Keeps the record rather than deleting it, so the
   /// disagreement is visible to everyone instead of turning into a silent
   /// balance change.
-  void disputeSettlement(Group group, Settlement settlement) {
+  bool disputeSettlement(Group group, Settlement claim) {
+    final settlement = group.settlements.where((s) => s.id == claim.id).firstOrNull;
+    if (groupById(group.id) != group || settlement == null || settlement.syncPrint != claim.syncPrint ||
+         settlement.status == SettlementStatus.disputed || settlement.offset) {
+      return false;
+    }
     settlement
       ..status = SettlementStatus.disputed
       ..confirmedAt = null;
     _commitGroup(group);
     final payer = group.memberById(settlement.fromId);
-    if (payer == null) return;
+    if (payer == null) return true;
     // The one notice the app owes somebody more than any other. A disputed
     // payment that nobody is told about is a balance the payer believes is
     // clear and the payee believes is not, and the two of them find out weeks
@@ -2304,6 +2395,7 @@ class MullStore extends ChangeNotifier {
         amount: settlement.amount,
       ),
     );
+    return true;
   }
 
   /// Whether *you* may take a payment off the record.
@@ -2387,14 +2479,13 @@ class MullStore extends ChangeNotifier {
 
   /// How the same person is recognised across ledgers.
   ///
-  /// An account id when there is one, then an email, then the name. The last
-  /// is a guess and knowingly so: two seats both typed "Kabir" are treated as
-  /// one person, which is right far more often than it is wrong, and the only
-  /// alternative is chasing the same friend twice for the same money.
-  String _personKey(Member m) =>
-      m.userId ?? (m.email?.trim().toLowerCase().isNotEmpty ?? false
-          ? m.email!.trim().toLowerCase()
-          : m.name.trim().toLowerCase());
+  /// Unlinked seats remain separate until there is a shared identity.
+  String _personKey(Member m) {
+    final email = m.email?.trim().toLowerCase();
+    if (m.userId != null) return 'user:${m.userId}';
+    if (email != null && email.isNotEmpty) return 'email:$email';
+    return 'seat:${m.id}';
+  }
 
   /// Where you stand with every person you share a ledger with, netted.
   ///
@@ -2674,6 +2765,9 @@ class MullStore extends ChangeNotifier {
     profile = Profile(theme: profile.theme);
     groups.clear();
     pendingGroupDeletes.clear();
+    seenOffsets.clear();
+    _inviteCode = null;
+    _inviteExpires = null;
     _commit();
     await flush();
   }
@@ -2682,7 +2776,19 @@ class MullStore extends ChangeNotifier {
   /// groups the server never saw and the profile — the next person to sign in
   /// on this phone would otherwise inherit your name, and your UPI ID would go
   /// out in *their* reminders. Only the theme is the phone's own.
-  Future<void> forgetAccount() => resetAll();
+  Future<void> forgetAccount() async {
+    await resetAll();
+    final dir = _file?.parent;
+    if (dir == null) return;
+    await for (final item in dir.list(followLinks: false)) {
+      final name = item.uri.pathSegments.where((part) => part.isNotEmpty).last;
+      if ((item is Directory && name == 'receipts') ||
+          (item is File && (name == 'mull.pre-migration.json' ||
+              RegExp(r'^mull\.corrupt\.[0-9]+\.json$').hasMatch(name)))) {
+        await item.delete(recursive: item is Directory);
+      }
+    }
+  }
 
   /// Mirrors the design mockups. Handy for demos, screenshots and the tour.
   ///

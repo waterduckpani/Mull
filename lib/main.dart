@@ -25,10 +25,106 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
 
-  // The local store opens first and never waits on the network. A build with
-  // no project wired up, or a phone with no signal, is a working Mull.
-  final store = await MullStore.load();
-  // `flutter run --dart-define=MULL_SAMPLE=true` starts with the mockup data.
+  await Backend.init();
+  ErrorReporter.install();
+  LiveChannel.instance.start();
+  PushService.start();
+  runApp(const _AccountApp());
+}
+
+/// Each session owns its store, sync queue and navigator. A late callback
+/// from the old UI can only reach the old store and its own file.
+class _AccountApp extends StatefulWidget {
+  const _AccountApp();
+  @override
+  State<_AccountApp> createState() => _AccountAppState();
+}
+
+class _AccountAppState extends State<_AccountApp> {
+  StreamSubscription<AuthState>? _auth;
+  String? _owner;
+  int _generation = 0;
+  MullStore? _store;
+  GroupsSync? _sync;
+  final _inbox = NoticesInbox();
+  Object? _loadError;
+
+  @override
+  void initState() {
+    super.initState();
+    _inbox.start();
+    if (Backend.isAvailable) {
+      _auth = Backend.client.auth.onAuthStateChange.listen((_) {
+        if (_owner != Backend.user?.id) unawaited(_open());
+      });
+    }
+    unawaited(_open());
+  }
+
+  Future<void> _open() async {
+    final generation = ++_generation;
+    final previous = _store;
+    final guest = _owner == null && Backend.user != null ? previous : null;
+    _owner = Backend.user?.id;
+    final owner = _owner;
+    final sync = _sync;
+    setState(() {
+      _store = null;
+      _sync = null;
+      _loadError = null;
+    });
+    try {
+      if (sync != null) await sync.dispose();
+      await previous?.flush();
+      final store = await MullStore.load(owner: owner, scoped: BackendConfig.isConfigured);
+      if (!mounted || generation != _generation || owner != Backend.user?.id) return;
+      if (guest != null) {
+        if (!store.profile.onboarded && store.profile.name.isEmpty) {
+          store.updateProfile((profile) {
+            profile.name = guest.profile.name;
+            profile.upiId = guest.profile.upiId;
+          });
+          await store.flush();
+        }
+        if (guest.pendingInvite case final code?) await store.rememberInvite(code);
+        await guest.forgetAccount();
+      }
+      if (!mounted || generation != _generation || owner != Backend.user?.id) return;
+      _configureStore(store);
+      _inbox.attachTo(store);
+      final next = GroupsSync(store, owner: owner)..attachTo(store);
+      if (owner != null) next.start();
+      setState(() {
+        _store = store;
+        _sync = next;
+      });
+    } catch (e) {
+      if (mounted && generation == _generation) setState(() => _loadError = e);
+    }
+  }
+
+  @override
+  void dispose() {
+    _generation++;
+    _auth?.cancel();
+    _sync?.dispose();
+    _inbox.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = _store;
+    if (store != null && _owner == Backend.user?.id) {
+      return MullApp(key: ObjectKey(store), store: store, sync: _sync, notices: _inbox);
+    }
+    return MaterialApp(home: Scaffold(body: Center(child: _loadError == null
+        ? const CircularProgressIndicator()
+        : TextButton(onPressed: _open, child: const Text('Could not open your ledger. Try again.')))));
+  }
+}
+
+void _configureStore(MullStore store) {
   if (const bool.fromEnvironment('MULL_SAMPLE') && store.groups.isEmpty) store.loadSample();
 
   // Starts the few days Mull waits before it may ever ask for a rating.
@@ -45,19 +141,6 @@ Future<void> main() async {
       }
     });
   };
-
-  await Backend.init();
-  ErrorReporter.install();
-  LiveChannel.instance.start();
-  PushService.start();
-  final sync = GroupsSync(store)
-    ..attachTo(store)
-    ..start();
-  final notices = NoticesInbox()
-    ..attachTo(store)
-    ..start();
-
-  runApp(MullApp(store: store, sync: sync, notices: notices));
 }
 
 class MullApp extends StatelessWidget {
@@ -174,13 +257,13 @@ class _Root extends StatefulWidget {
 }
 
 class _RootState extends State<_Root> {
-  StreamSubscription<AuthState>? _auth;
+  final _rootOwner = Backend.user?.id;
   StreamSubscription<Uri>? _links;
 
   /// A Mull link (www.mullapp.in/i/…) that opened the app, waiting for there
   /// to be someone signed in and set up to show it to. Someone who installs
   /// from a link signs up first; the link is still here when they finish.
-  String? _pendingInvite;
+  String? get _pendingInvite => StoreScope.read(context).pendingInvite;
 
   /// Only ever true in a build with no Supabase keys, where there is no door to
   /// stand at. Not a way past the gate in a real build.
@@ -189,15 +272,6 @@ class _RootState extends State<_Root> {
   @override
   void initState() {
     super.initState();
-    if (Backend.isAvailable) {
-      // Sign-in and sign-out both land here, which is what lets the sign-in
-      // screen finish without navigating and the profile sheet sign you out
-      // straight back to the door.
-      _auth = Backend.client.auth.onAuthStateChange.listen((_) {
-        if (mounted) setState(() {});
-        unawaited(_adoptAccount());
-      });
-    }
     WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_adoptAccount()));
     if (BackendConfig.isConfigured) {
       // The stream carries the link the app was opened with as well as any
@@ -213,14 +287,15 @@ class _RootState extends State<_Root> {
   void _onLink(Uri uri) {
     final code = InviteLinks.codeIn(uri);
     if (code == null || !mounted) return;
-    setState(() => _pendingInvite = code);
+    setState(() => unawaited(StoreScope.read(context).rememberInvite(code)));
   }
 
   /// Shows the waiting link once the app proper is on screen.
   void _showPendingInvite() {
+    if (!mounted || !Backend.isSignedIn || !StoreScope.read(context).profile.onboarded) return;
     final code = _pendingInvite;
-    if (code == null || !mounted) return;
-    _pendingInvite = null;
+    if (code == null) return;
+    unawaited(StoreScope.read(context).rememberInvite(null));
     unawaited(showInviteSheet(context, code));
   }
 
@@ -232,12 +307,34 @@ class _RootState extends State<_Root> {
   /// keeps the keychain, and "start over" clears the file but not the session.
   /// Without this, both of those open on "what should we call you?" for
   /// somebody who answered that months ago.
+  bool _profileRead = false;
+  bool _profileFailed = false;
+  bool _reading = false;
+  bool _savedDraft = false;
+
   Future<void> _adoptAccount() async {
-    if (!mounted || !Backend.isSignedIn) return;
+    if (!mounted || !Backend.isSignedIn || _rootOwner != Backend.user?.id) return;
     final store = StoreScope.read(context);
     if (store.profile.onboarded) return _healName(store);
+    if (_reading || _profileRead) return;
+    _reading = true;
+    if (_profileFailed) setState(() => _profileFailed = false);
+    final user = Backend.user?.id;
     final account = await AuthService.fetchProfile();
-    if (!mounted || account == null || account.name.trim().isEmpty) return;
+    if (!mounted || user != Backend.user?.id) return;
+    final name = store.profile.name.trim();
+    final upi = store.profile.upiId?.trim();
+    final resumeDraft = account != null && account.name.trim().isEmpty && name.isNotEmpty;
+    final saved = !resumeDraft || await AuthService.saveProfile(name: name, upiId: upi);
+    if (!mounted || user != Backend.user?.id) return;
+    setState(() {
+      _reading = false;
+      _profileRead = account != null && saved;
+      _profileFailed = !_profileRead;
+      _savedDraft = resumeDraft && saved;
+    });
+    if (account == null || account.name.trim().isEmpty) return;
+    store.profile.upiId = account.upiId;
     store.adoptAccount(name: account.name, upiId: account.upiId);
   }
 
@@ -256,6 +353,7 @@ class _RootState extends State<_Root> {
     if (user == null || _nameCheckedFor == user) return;
     _nameCheckedFor = user;
     final account = await AuthService.fetchProfile();
+    if (!mounted || user != Backend.user?.id) return;
     if (account == null) {
       _nameCheckedFor = null; // offline; try again on the next auth event
       return;
@@ -271,7 +369,6 @@ class _RootState extends State<_Root> {
 
   @override
   void dispose() {
-    _auth?.cancel();
     _links?.cancel();
     super.dispose();
   }
@@ -284,6 +381,10 @@ class _RootState extends State<_Root> {
         key: const ValueKey('unconfigured'),
         onContinue: () => setState(() => _skippedGate = true),
       );
+    } else if (Backend.isSignedIn && !context.store.profile.onboarded && !_profileRead) {
+      screen = Scaffold(body: Center(child: _profileFailed
+          ? TextButton(onPressed: _adoptAccount, child: const Text('Could not load your profile. Tap to retry.'))
+          : const CircularProgressIndicator()));
     } else if ((BackendConfig.isConfigured && !Backend.isSignedIn) ||
         !context.store.profile.onboarded ||
         // Set up, but nameless: an older build let the name be cleared. The
@@ -294,7 +395,7 @@ class _RootState extends State<_Root> {
       // the three things Mull needs to know about you. It works out for itself
       // where to start, so a sign-out drops a returning user at the code step
       // rather than back at "here is what Mull is".
-      screen = const OnboardingFlow(key: ValueKey('onboarding'));
+      screen = OnboardingFlow(key: const ValueKey('onboarding'), verifiedDraft: _savedDraft);
     } else {
       screen = const AppShell(key: ValueKey('shell'));
       if (_pendingInvite != null) {

@@ -612,7 +612,11 @@ class _SettleSheetState extends State<_SettleSheet> {
     super.dispose();
   }
 
-  int get _max => widget.transfer.amount;
+  int get _max {
+    final t = widget.transfer;
+    final open = widget.group.pairBalance(t.to, t.from) - widget.group.claimedBetween(t.from, t.to);
+    return open < 0 ? 0 : open;
+  }
   int? get _value => _amount.amount;
   bool get _valid => _value != null && _value! > 0 && _value! <= _max;
 
@@ -637,12 +641,19 @@ class _SettleSheetState extends State<_SettleSheet> {
     final part = _valid && _value! < _max;
 
     void record() {
-      store.settleUp(group, fromId: from.id, toId: to.id, amount: _value!);
+      if (!_valid || store.groupById(group.id) != group) {
+        Toast.show(context, 'The balance changed. Check the payment before recording it.');
+        return;
+      }
+      final remaining = _max - _value!;
+      final row = store.settleUp(group, fromId: from.id, toId: to.id, amount: _value!);
       HapticFeedback.mediumImpact();
       Navigator.of(context).pop();
       Toast.show(
         context,
-        part ? '${inr(_value!)} recorded · ${inr(_max - _value!)} left' : '${inr(_value!)} settled',
+        row.status == SettlementStatus.pending
+            ? '${inr(row.amount)} recorded · awaiting confirmation'
+            : remaining > 0 ? '${inr(row.amount)} recorded · ${inr(remaining)} left' : '${inr(row.amount)} settled',
       );
     }
 
@@ -778,6 +789,7 @@ class _SettleSheetState extends State<_SettleSheet> {
 Future<void> showClaimCheck(BuildContext context, Group group, Settlement settlement) {
   final store = context.readStore;
   final from = group.memberById(settlement.fromId);
+  final expected = settlement.syncPrint;
 
   return showMullSheet(
     context,
@@ -809,7 +821,11 @@ Future<void> showClaimCheck(BuildContext context, Group group, Settlement settle
           PillButton(
             'It arrived',
             onTap: () {
-              store.confirmSettlement(group, settlement);
+              if (expected != settlement.syncPrint || !store.confirmSettlement(group, settlement)) {
+                Navigator.of(sheet).pop();
+                Toast.show(context, 'This payment changed. Check its latest details.');
+                return;
+              }
               HapticFeedback.mediumImpact();
               Navigator.of(sheet).pop();
               Toast.show(context, '${inr(settlement.amount)} settled');
@@ -819,7 +835,11 @@ Future<void> showClaimCheck(BuildContext context, Group group, Settlement settle
           SecondaryButton(
             "It hasn't",
             onTap: () {
-              store.disputeSettlement(group, settlement);
+              if (expected != settlement.syncPrint || !store.disputeSettlement(group, settlement)) {
+                Navigator.of(sheet).pop();
+                Toast.show(context, 'This payment changed. Check its latest details.');
+                return;
+              }
               Navigator.of(sheet).pop();
               Toast.show(context, 'Marked as not received');
             },
@@ -876,7 +896,11 @@ Future<void> showDisputedSettlement(
           PillButton(
             'It arrived after all',
             onTap: () {
-              store.confirmSettlement(group, settlement);
+              if (!store.confirmSettlement(group, settlement)) {
+                Navigator.of(sheet).pop();
+                Toast.show(context, 'This payment changed. Check its latest details.');
+                return;
+              }
               HapticFeedback.mediumImpact();
               Navigator.of(sheet).pop();
               Toast.show(context, '${inr(settlement.amount)} settled');
@@ -886,7 +910,11 @@ Future<void> showDisputedSettlement(
           SecondaryButton(
             'Still nothing · ask again',
             onTap: () {
-              store.reopenSettlement(group, settlement);
+              if (!store.reopenSettlement(group, settlement)) {
+                Navigator.of(sheet).pop();
+                Toast.show(context, 'This payment changed. Check its latest details.');
+                return;
+              }
               Navigator.of(sheet).pop();
               Toast.show(context, 'Back to waiting on $name');
             },

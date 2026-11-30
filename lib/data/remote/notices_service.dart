@@ -85,15 +85,24 @@ class NoticesService {
   /// Null when the server could not be asked — not the same as an empty
   /// inbox. Treating a failed fetch as "no notices" emptied the inbox and
   /// zeroed the badge every time the app came back on a weak signal.
-  static Future<List<Notified>?> list({int limit = 60}) async {
-    if (!Backend.isAvailable || !Backend.isSignedIn) return null;
+  static Future<List<Notified>?> list() async {
+    final owner = Backend.user?.id;
+    if (owner == null) return null;
+    final all = <Notified>[];
     try {
-      final rows = await Backend.client
-          .from('notices')
-          .select(_columns)
-          .order('created_at', ascending: false)
-          .limit(limit);
-      return [for (final row in rows as List) Notified.fromRow(row as Map<String, dynamic>)];
+      while (Backend.user?.id == owner) {
+        var query = Backend.client.from('notices').select(_columns).eq('recipient_id', owner);
+        if (all.isNotEmpty) {
+          final last = all.last;
+          final stamp = last.at.toUtc().toIso8601String();
+          query = query.or('created_at.lt.$stamp,and(created_at.eq.$stamp,id.lt.${last.id})');
+        }
+        final rows = await query.order('created_at', ascending: false).order('id', ascending: false).limit(200);
+        if (rows.isEmpty) return all;
+        all.addAll(rows.map(Notified.fromRow));
+        if (rows.length < 200) return all;
+      }
+      return null;
     } catch (e) {
       debugPrint('mull: notices list failed ($e)');
       return null;
@@ -101,13 +110,15 @@ class NoticesService {
   }
 
   /// False when it did not reach the server.
-  static Future<bool> markRead(Iterable<String> ids) async {
-    if (!Backend.isAvailable || ids.isEmpty) return true;
+  static Future<bool> markRead(DateTime cutoff) async {
+    if (!Backend.isAvailable || Backend.user == null) return false;
     try {
       await Backend.client
           .from('notices')
           .update({'read_at': DateTime.now().toUtc().toIso8601String()})
-          .inFilter('id', ids.toList());
+          .eq('recipient_id', Backend.user!.id)
+          .isFilter('read_at', null)
+          .lte('created_at', cutoff.toUtc().toIso8601String());
       return true;
     } catch (e) {
       debugPrint('mull: markRead failed ($e)');

@@ -66,6 +66,7 @@ void main() {
     store.completeOnboarding(name: 'Bharat');
 
     final a = store.addGroup('Goa', ['Ananya']);
+    a.members[1].userId = 'ananya';
     store.addExpense(
       a,
       description: 'Villa',
@@ -74,6 +75,7 @@ void main() {
       shares: {a.you!.id: 500, a.members[1].id: 500},
     );
     final b = store.addGroup('Flat', ['Ananya']);
+    b.members[1].userId = 'ananya';
     store.addExpense(
       b,
       description: 'Rent',

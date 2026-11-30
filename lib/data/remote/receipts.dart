@@ -26,10 +26,11 @@ class Receipts {
   /// The phone's copy of [key]. Refuses any other shape: the key comes off a
   /// row other people can write, and `<group>/../../mull.json` used to be a
   /// path under this phone's storage that removing the bill would delete.
-  static Future<File> _local(String key) async {
+  static Future<File> _local(String key, String? owner) async {
     if (!isKey(key)) throw ArgumentError.value(key, 'key', 'not a bill');
     final dir = await getApplicationSupportDirectory();
-    return File('${dir.path}/receipts/$key');
+    final root = BackendConfig.isConfigured ? '${dir.path}/accounts/${owner ?? 'signed-out'}' : dir.path;
+    return File('$root/receipts/$key');
   }
 
   /// Stores [bytes] as the bill for [expense] and returns its key.
@@ -38,6 +39,7 @@ class Receipts {
   /// everyone else's phones at a photo that is still only on this one. Throws
   /// [ReceiptException] when that upload fails, and nothing is attached.
   static Future<String> save(Group group, Expense expense, Uint8List bytes) async {
+    final owner = Backend.user?.id;
     final key = '${group.id}/${expense.id}/${newId()}.jpg';
     if (Backend.isAvailable && Backend.isSignedIn) {
       try {
@@ -56,7 +58,7 @@ class Receipts {
         throw const ReceiptException("Couldn't upload the bill. Check your connection.");
       }
     }
-    final file = await _local(key);
+    final file = await _local(key, owner);
     await file.parent.create(recursive: true);
     await file.writeAsBytes(bytes, flush: true);
     return key;
@@ -65,12 +67,14 @@ class Receipts {
   /// The bill on this phone, downloading it first if it is not here yet.
   /// Null when it cannot be had right now.
   static Future<File?> load(String key) async {
+    final owner = Backend.user?.id;
     if (!isKey(key)) return null;
-    final file = await _local(key);
+    final file = await _local(key, owner);
     if (await file.exists()) return file;
     if (!(Backend.isAvailable && Backend.isSignedIn)) return null;
     try {
       final bytes = await Backend.client.storage.from(_bucket).download(key);
+      if (Backend.user?.id != owner) return null;
       await file.parent.create(recursive: true);
       await file.writeAsBytes(bytes, flush: true);
       return file;
@@ -83,9 +87,10 @@ class Receipts {
   /// Takes the photo off the server and the phone. Best effort: the expense
   /// has already stopped pointing at it, which is what anybody sees.
   static Future<void> delete(String key) async {
+    final owner = Backend.user?.id;
     if (!isKey(key)) return;
     try {
-      final file = await _local(key);
+      final file = await _local(key, owner);
       if (await file.exists()) await file.delete();
       if (Backend.isAvailable && Backend.isSignedIn) {
         await Backend.client.storage.from(_bucket).remove([key]);

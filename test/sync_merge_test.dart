@@ -461,7 +461,7 @@ void main() {
       expect(now().isPoker, isTrue);
       expect(now().games.single, same(game));
       expect(now().buyIns, hasLength(2));
-      expect(now().acked['g'], now().groupPrint, reason: 'or the group row would stay dirty forever');
+      expect(now().acked['g'], isNot(now().groupPrint), reason: 'settings still need to reach a poker-capable server');
     });
   });
 }

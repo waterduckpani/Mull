@@ -110,7 +110,7 @@ await expect('a paused schedule says nothing', async () => {
   return (await kinds(pair)).filter((k) => k === 'rent_due').length;
 }, 1);
 
-const lender = await person('lender@y.in', { daysAgo: 60 });
+const lender = await person('lender@y.in', { daysAgo: 65 });
 const borrower = await person('borrower@y.in', { daysAgo: 60 });
 await db.exec(`update public.profiles set nudges = false where id = '${borrower}'`);
 const trip = await group(lender, 'Manali', { linked: [borrower], daysAgo: 40 });
@@ -121,8 +121,8 @@ const exp = (await q(db, `insert into public.expenses (group_id, description, am
   values ('${trip.g}', 'Hotel', 3000, '${trip.me}', '${lender}', now() - interval '11 days') returning id`))[0].id;
 await seed(`update public.expenses set created_at = now() - interval '11 days' where id = '${exp}'`);
 await db.exec(`insert into public.expense_shares (expense_id, member_id, amount) values ('${exp}', '${trip.me}', 1500), ('${exp}', '${trip.seats[0]}', 1500)`);
-await expect('owed money in a group gone quiet for ten days', async () => { await run(0); return nudgesFor(lender); },
-  [{ kind: 'owed_idle', channel: 'push', title: "You're owed ₹1,500 in Manali" }]);
+await expect('owed money in a quiet group uses email when the phone token is stale', async () => { await run(0); return nudgesFor(lender); },
+  [{ kind: 'owed_idle', channel: 'email', title: "You're owed ₹1,500 in Manali" }]);
 await expect('not again about that group for a month', async () => { await run(5); await run(20); return kinds(lender); }, ['owed_idle']);
 await expect('a confirmed payment clears it', async () => {
   await seed(`insert into public.settlements (group_id, from_member_id, to_member_id, amount, status, claimed_at, confirmed_at)

@@ -52,7 +52,8 @@ export async function unsubscribe(db: SupabaseClient, url: URL): Promise<Respons
   if (!address || !sameSecret(token, await sign(address))) {
     return new Response("That unsubscribe link is not valid.", { status: 400 });
   }
-  await db.from("email_optouts").upsert({ email: address }, { onConflict: "email", ignoreDuplicates: true });
+  const { error } = await db.from("email_optouts").upsert({ email: address }, { onConflict: "email", ignoreDuplicates: true });
+  if (error) return new Response("Could not save your preference. Please retry.", { status: 503 });
   return new Response(
     "Done. Mull will not email this address again. (Sign-in codes still arrive when you ask for one.)",
     { headers: { "Content-Type": "text/plain; charset=utf-8" } },

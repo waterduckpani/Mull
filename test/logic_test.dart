@@ -729,8 +729,8 @@ void main() {
       final first = s.directWith(name: 'Ritu', userId: 'u-ritu');
       final again = s.directWith(name: 'Ritu Nair', userId: 'u-ritu');
       expect(again.id, first.id, reason: 'matched on the account, not the spelling');
-      expect(s.directWith(name: 'ritu').id, first.id, reason: 'and on the name when there is no account');
-      expect(s.groups, hasLength(1));
+      expect(s.directWith(name: 'ritu').id, isNot(first.id), reason: 'a name does not identify an account');
+      expect(s.groups, hasLength(2));
     });
 
     test('it settles like any other ledger and counts in the total', () {
@@ -912,19 +912,15 @@ void main() {
     });
 
     test('a name alone is not enough to move money on', () {
-      // Two seats both typed "Ananya" are shown as one person, which is right
-      // more often than not. Writing confirmed offsets between them is not
-      // something to do on a guess: if they are two people, it moves money
-      // between strangers.
       for (final g in [goa, flat]) {
         g.members.firstWhere((m) => !m.isYou).email = null;
       }
-      expect(ananya().byNameOnly, isTrue);
-      expect(ananya().amount, 1000, reason: 'still shown netted');
-      expect(store.canNetOff(ananya()), isFalse);
-      expect(store.canSettleAcross(ananya()), isFalse);
-      expect(store.netOff(ananya()), isEmpty);
-      expect(store.settleAcross(ananya(), amount: 1000), isEmpty);
+      expect(store.standings, hasLength(2));
+      for (final seat in store.standings) {
+        expect(seat.groups, hasLength(1));
+        expect(store.canNetOff(seat), isFalse);
+        expect(store.netOff(seat), isEmpty);
+      }
       expect(goa.settlements, isEmpty);
     });
 
@@ -1187,6 +1183,7 @@ void main() {
       s.addGroup('Goa', ['Sahil']);
       s.addGroup('Flat', ['Sahil']);
       for (final g in s.groups) {
+        g.members[1].userId = 'sahil';
         youPaidFor(s, g, 1000);
       }
       final owing = s.owedToYou;
@@ -1244,6 +1241,7 @@ void main() {
       s.addGroup('Goa', ['Sahil']);
       s.addGroup('Flat', ['Sahil']);
       for (final g in s.groups) {
+        g.members[1].userId = 'sahil';
         youPaidFor(s, g, 1000);
       }
 

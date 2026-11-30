@@ -23,7 +23,14 @@ import 'live_channel.dart';
 import 'receipts.dart';
 
 class GroupsSync {
-  GroupsSync(this._store);
+  GroupsSync(this._store, {required this.owner});
+
+  final String? owner;
+  bool _disposed = false;
+  SupabaseClient get _client {
+    if (!_live) throw StateError('The ledger session changed');
+    return Backend.client;
+  }
 
   final MullStore _store;
   Timer? _debounce;
@@ -42,7 +49,7 @@ class GroupsSync {
   static const _pollWhileDown = Duration(seconds: 20);
   static const _pollWhileLive = Duration(minutes: 2);
 
-  bool get _live => Backend.isAvailable && Backend.isSignedIn;
+  bool get _live => !_disposed && owner != null && owner == Backend.user?.id;
 
   // -------------------------------------------------------------- probes
 
@@ -62,14 +69,14 @@ class GroupsSync {
   bool? _extended;
 
   Future<bool?> _hasExtendedSchema() async =>
-      _extended ??= await _probe(() => Backend.client.from('recurring_expenses').select('id').limit(1));
+      _extended ??= await _probe(() => _client.from('recurring_expenses').select('id').limit(1));
 
   /// Whether the 2026-09-20 settlement migration is in — soft-deleted
   /// settlements and the offset flag. Its own probe, because it went up later.
   bool? _settlementsExtended;
 
   Future<bool?> _hasSettlementExtras() async =>
-      _settlementsExtended ??= await _probe(() => Backend.client.from('settlements').select('is_offset').limit(1));
+      _settlementsExtended ??= await _probe(() => _client.from('settlements').select('is_offset').limit(1));
 
   /// Whether the 2026-09-27 receipts migration is in: a bill photo on an
   /// expense, and who asked to see it. Left out of every select and upsert
@@ -77,28 +84,28 @@ class GroupsSync {
   bool? _receipts;
 
   Future<bool?> _hasReceipts() async =>
-      _receipts ??= await _probe(() => Backend.client.from('expenses').select('receipt_path').limit(1));
+      _receipts ??= await _probe(() => _client.from('expenses').select('receipt_path').limit(1));
 
   /// Whether the 2026-09-29 migration is in: the day of the month a schedule
   /// belongs on, kept apart from the date it is next due.
   bool? _anchor;
 
   Future<bool?> _hasAnchor() async =>
-      _anchor ??= await _probe(() => Backend.client.from('recurring_expenses').select('anchor_day').limit(1));
+      _anchor ??= await _probe(() => _client.from('recurring_expenses').select('anchor_day').limit(1));
 
   /// Whether the 2026-10-26 migration is in: a settled seat taken out of a
   /// group, which stays for its history and is marked removed.
   bool? _removal;
 
   Future<bool?> _hasRemoval() async =>
-      _removal ??= await _probe(() => Backend.client.from('members').select('removed_at').limit(1));
+      _removal ??= await _probe(() => _client.from('members').select('removed_at').limit(1));
 
   /// Whether the 2026-11-30 poker migration is in: poker settings on a group,
   /// its games, buy-ins and counts, and the game a result expense came from.
   bool? _poker;
 
   Future<bool?> _hasPoker() async =>
-      _poker ??= await _probe(() => Backend.client.from('poker_games').select('id').limit(1));
+      _poker == true ? true : _poker = await _probe(() => _client.from('poker_games').select('id').limit(1));
 
   /// True if the query works, false if Postgres says the table or column does
   /// not exist, and null for anything else — no signal, an expired token —
@@ -146,32 +153,14 @@ class GroupsSync {
   /// in `user_id`, so pulling first shows a new user an empty screen.
   void start() {
     if (!Backend.isAvailable) return;
-    _auth = Backend.client.auth.onAuthStateChange.listen((state) async {
-      final user = state.session?.user.id;
-      if (user != null) {
-        // Once per account, not once per event. The session announces itself
-        // at launch (already handled below) and again on every hourly token
-        // refresh, and each of those used to claim and pull all over again.
-        // Unless the last claim never reached the server: a launch with no
-        // signal is retried on the next refresh, as it always was.
-        if (user == _startedFor && !_claimFailed) return;
-        _startedFor = user;
-        await claimThenPull();
-        listen();
-      } else {
-        _startedFor = null;
-        await stop();
-      }
+    _auth = _client.auth.onAuthStateChange.listen((state) async {
+      if (_live && _claimFailed) await claimThenPull();
     });
     if (Backend.isSignedIn) {
-      _startedFor = Backend.user?.id;
       unawaited(claimThenPull());
       listen();
     }
   }
-
-  /// The account this sync last claimed and pulled for.
-  String? _startedFor;
 
   /// Whether the last claim could not reach the server.
   bool _claimFailed = false;
@@ -185,6 +174,7 @@ class GroupsSync {
   }
 
   Future<void> dispose() async {
+    _disposed = true;
     await _auth?.cancel();
     _auth = null;
     await stop();
@@ -210,6 +200,7 @@ class GroupsSync {
 
   Future<void>? _pulling;
   bool _again = false;
+  bool _lastPullSucceeded = false;
 
   /// Folds in what the server says this account can see.
   ///
@@ -231,11 +222,12 @@ class GroupsSync {
     do {
       _again = false;
       reached = await _exclusive(_pullOnce);
+      if (reached) await _retryPending();
     } while (_again);
     // A successful pull means there is signal, so anything still waiting to go
     // up gets another try. This is the offline queue: edits that failed stay
     // marked unsent in [Group.acked] and are retried here until they land.
-    if (reached) await _retryPending();
+    _lastPullSucceeded = reached;
     // Only a push that failed is trouble. A pull that failed is a phone
     // between towers, or waking from the background a moment before its
     // network does; it used to put "changes haven't synced" under a group
@@ -294,11 +286,27 @@ class GroupsSync {
             e.key,
       ];
       final groups = <Group>[];
+      var complete = true;
       // In batches, so a first sign-in with a hundred groups does not build a
       // URL too long for the gateway.
       for (var i = 0; i < changed.length; i += 40) {
         final batch = changed.sublist(i, i + 40 > changed.length ? changed.length : i + 40);
-        groups.addAll(await _fetch(batch, extended: extended, settlementExtras: settlementExtras));
+        if (!_snapshots) {
+          groups.addAll(await _fetch(batch, extended: extended, settlementExtras: settlementExtras));
+          continue;
+        }
+        for (final id in batch) {
+          if (!stillTheirs()) return false;
+          final row = await _client.rpc('ledger_snapshot', params: {'target': id});
+          if (row == null) continue;
+          try {
+            groups.add(_group(row as Map<String, dynamic>, pulledFor));
+          } catch (e) {
+            // Leave this group's revision untouched so a later pull retries.
+            debugPrint('mull: unreadable ledger $id ($e)');
+            complete = false;
+          }
+        }
       }
       // The revision read in the first question, not a newer one. If the group
       // moved again in between, the next pull sees a mismatch and fetches it
@@ -307,8 +315,16 @@ class GroupsSync {
         g.serverRev = revs[g.id];
       }
       if (!stillTheirs()) return false;
+      for (final group in groups) {
+        final rejected = _rejectedOffsets.remove(group.id);
+        final held = _store.groupById(group.id);
+        if (rejected != null && held != null) {
+          held.settlements.removeWhere((s) => s.offset && rejected.contains(s.id) && !held.acked.containsKey('s:${s.id}'));
+        }
+      }
       _store.replaceGroups(groups, keepLocalSchedules: !extended, keepLocalPoker: !poker, present: revs.keys.toList());
-      return true;
+      if (!complete) _store.setSyncTrouble(true);
+      return complete;
     } catch (e) {
       // A failed pull leaves what is already on screen alone. Blanking the
       // groups because the train went into a tunnel would be worse than stale.
@@ -320,11 +336,21 @@ class GroupsSync {
   /// Every group this account can see, in the server's order, with its
   /// revision. Null on a project that predates revisions.
   bool _revisionsMissing = false;
+  bool _snapshots = true;
 
   Future<Map<String, int>?> _revisions() async {
     if (_revisionsMissing) return null;
     try {
-      final rows = await Backend.client.rpc('my_group_revs');
+      if (_snapshots) {
+        try {
+          final rows = await _client.rpc('ledger_revisions') as List;
+          return {for (final row in rows) row['group_id'] as String: (row['rev'] as num).toInt()};
+        } on PostgrestException catch (e) {
+          if (e.code != 'PGRST202' && e.code != '42883') rethrow;
+          _snapshots = false;
+        }
+      }
+      final rows = await _client.rpc('my_group_revs');
       return {
         for (final row in rows as List)
           (row as Map)['group_id'] as String: (row['rev'] as num).toInt(),
@@ -350,7 +376,7 @@ class GroupsSync {
     required bool extended,
     required bool settlementExtras,
   }) async {
-    var query = Backend.client
+    var query = _client
         .from('groups')
         .select('''
           id, name, created_at${extended ? ', kind, icon' : ''}${_poker == true ? ', poker' : ''},
@@ -385,7 +411,8 @@ class GroupsSync {
     // database against this account, one by one.
     if (ids != null) query = query.inFilter('id', ids);
 
-    final rows = await query.order('created_at');
+    final rows = await query.order('created_at').order('created_at', referencedTable: 'members', ascending: true)
+        .order('id', referencedTable: 'members', ascending: true);
     final me = Backend.user?.id;
     return [for (final row in rows as List) _group(row as Map<String, dynamic>, me)];
   }
@@ -593,9 +620,9 @@ class GroupsSync {
   /// throw away the last thing you added.
   Future<bool> leave(String groupId) async {
     if (!_live) return false;
-    await push(groupId);
+    if (!await push(groupId) || _store.groupById(groupId)?.hasPendingChanges == true) return false;
     try {
-      await Backend.client.rpc('leave_group', params: {'target_group': groupId});
+      await _client.rpc('leave_group', params: {'target_group': groupId});
       return true;
     } catch (e) {
       debugPrint('mull: leave_group failed ($e)');
@@ -609,9 +636,9 @@ class GroupsSync {
   /// Pushes first, so the settlement that squared them is there to be seen.
   Future<bool> removeMember(String groupId, String memberId) async {
     if (!_live || await _hasRemoval() != true) return false;
-    await push(groupId);
+    if (!await push(groupId) || _store.groupById(groupId)?.hasPendingChanges == true) return false;
     try {
-      await Backend.client.rpc('remove_member', params: {'target_member': memberId});
+      await _client.rpc('remove_member', params: {'target_member': memberId});
       return true;
     } catch (e) {
       debugPrint('mull: remove_member failed ($e)');
@@ -625,6 +652,15 @@ class GroupsSync {
   /// By id, not by object: a pull replaces the group objects, and a push
   /// holding the old one would record what it sent on a copy nobody reads.
   Future<bool> push(String groupId) => _exclusive(() => _pushOnce(groupId));
+
+  /// PostgREST takes the union of keys in a bulk upsert. Mixing an explicit
+  /// null with an omitted deleted_at would bring an edited, deleted row back.
+  Future<void> _upsertLiveRows(String table, List<Map<String, dynamic>> rows) async {
+    for (final explicit in [false, true]) {
+      final batch = rows.where((row) => row.containsKey('deleted_at') == explicit).toList();
+      if (batch.isNotEmpty) await _client.from(table).upsert(batch);
+    }
+  }
 
   Future<bool> _pushOnce(String groupId) async {
     if (!_live) return false;
@@ -646,7 +682,7 @@ class GroupsSync {
     final anchor = extended ? await _hasAnchor() : false;
     if (anchor == null) return false;
     final poker = await _hasPoker();
-    if (poker == null) return false;
+    if (poker == null || (!poker && group.poker != null)) return false;
 
     final printed = group.printed;
     bool dirty(String key) => group.isDirty(key, printed[key]!);
@@ -654,7 +690,6 @@ class GroupsSync {
     // delete had already landed. Those say `deleted_at: null` out loud.
     bool fresh(String key) => !group.acked.containsKey(key);
 
-    final db = Backend.client;
     final sent = <String, String>{};
     // Recorded after each statement rather than at the end, so a failure part
     // way through does not re-send what already landed.
@@ -663,6 +698,43 @@ class GroupsSync {
       sent.addAll(done);
       _store.ackRows(group, done);
     }
+
+    Map<String, dynamic> scheduleRow(Recurring r) => {
+          'id': r.id,
+          'group_id': group.id,
+          'description': r.description,
+          'amount': r.amount,
+          'payer_member_id': r.payerId,
+          'method': r.method.name,
+          'frequency': r.frequency.name,
+          'next_due': _day(r.nextDue),
+          'ends_on': r.endsOn == null ? null : _day(r.endsOn!),
+          'paused': r.paused,
+          'auto_add': r.autoAdd,
+          'last_added_on': r.lastAddedOn == null ? null : _day(r.lastAddedOn!),
+          if (anchor) 'anchor_day': r.anchorDay,
+          'created_by': me,
+          if (fresh('r:${r.id}')) 'deleted_at': null,
+        };
+
+    Map<String, dynamic> expenseRow(Expense e) => {
+          'id': e.id,
+          'group_id': group.id,
+          'description': e.description,
+          'amount': e.amount,
+          'payer_member_id': e.payerId,
+          'method': e.method.name,
+          // Still sent, and still NOT NULL on the server.
+          'repeats_monthly': e.isRecurring,
+          'spent_on': _day(e.date),
+          'created_by': me,
+          if (extended) 'recurring_id': e.recurringId,
+          if (extended) 'note': e.note,
+          if (receipts) 'receipt_path': e.receipt,
+          if (receipts) 'receipt_requested_by': e.receiptRequestedBy,
+          if (poker) 'game_id': e.gameId,
+          if (fresh('e:${e.id}')) 'deleted_at': null,
+        };
 
     try {
       // Authorship columns are sent, and sending them is *not* the client
@@ -673,7 +745,7 @@ class GroupsSync {
       // refused group row used to stop every expense behind it from syncing.
       // It is not sent; the next pull puts the server's name back.
       if (!group.hasReachedServer || (dirty('g') && group.youAreAdmin)) {
-        await db.from('groups').upsert({
+        await _client.from('groups').upsert({
           'id': group.id,
           'name': group.name,
           'created_by': me,
@@ -701,7 +773,7 @@ class GroupsSync {
       String? ownerOf(Member m) => m.isYou ? me : m.userId;
       final members = [for (final m in group.members) if (dirty('m:${m.id}')) m];
       if (members.isNotEmpty) {
-        await db.from('members').upsert([
+        final written = await _client.from('members').upsert([
           for (final m in members)
             {
               'id': m.id,
@@ -714,127 +786,9 @@ class GroupsSync {
               'upi_id': ownerOf(m) == null ? m.upiId : null,
               if (extended) 'role': m.role.name,
             },
-        ]);
+        ]).select('id');
+        if (written.length != members.length) throw StateError('Some seats were not accepted');
         landed([for (final m in members) 'm:${m.id}']);
-      }
-
-      // Schedules before the expenses that reference them, or the foreign key
-      // on `recurring_id` has nothing to point at.
-      final schedules = [for (final r in group.recurring) if (dirty('r:${r.id}')) r];
-      if (extended && schedules.isNotEmpty) {
-        await db.from('recurring_expenses').upsert([
-          for (final r in schedules)
-            {
-              'id': r.id,
-              'group_id': group.id,
-              'description': r.description,
-              'amount': r.amount,
-              'payer_member_id': r.payerId,
-              'method': r.method.name,
-              'frequency': r.frequency.name,
-              'next_due': _day(r.nextDue),
-              'ends_on': r.endsOn == null ? null : _day(r.endsOn!),
-              'paused': r.paused,
-              'auto_add': r.autoAdd,
-              'last_added_on': r.lastAddedOn == null ? null : _day(r.lastAddedOn!),
-              if (anchor) 'anchor_day': r.anchorDay,
-              'created_by': me,
-              if (fresh('r:${r.id}')) 'deleted_at': null,
-            },
-        ]);
-        await _replaceShares('recurring_shares', 'recurring_id', {for (final r in schedules) r.id: r.shares});
-        landed([for (final r in schedules) 'r:${r.id}']);
-      }
-
-      // Games before the buy-ins, counts and result expenses that point at
-      // them. On a server without the poker tables they wait here, unsent.
-      if (poker) {
-        final games = [for (final g in group.games) if (dirty('pg:${g.id}')) g];
-        if (games.isNotEmpty) {
-          await db.from('poker_games').upsert([
-            for (final g in games)
-              {
-                'id': g.id,
-                'group_id': group.id,
-                'name': g.name,
-                'started_at': _stamp(g.startedAt),
-                'ended_at': g.endedAt == null ? null : _stamp(g.endedAt!),
-                'buy_in': g.buyIn,
-                'chips_per_buy_in': g.chipsPerBuyIn,
-                'chip_set': [for (final c in g.chipSet) c.toJson()],
-                'gap_split': g.gapSplit,
-                'started_by': g.startedBy,
-                if (fresh('pg:${g.id}')) 'deleted_at': null,
-              },
-          ]);
-          landed([for (final g in games) 'pg:${g.id}']);
-        }
-        final buyIns = [for (final b in group.buyIns) if (dirty('pb:${b.id}')) b];
-        if (buyIns.isNotEmpty) {
-          await db.from('poker_buyins').upsert([
-            for (final b in buyIns)
-              {
-                'id': b.id,
-                'group_id': group.id,
-                'game_id': b.gameId,
-                'member_id': b.memberId,
-                'amount': b.amount,
-                'at': _stamp(b.at),
-                'logged_by': b.loggedBy,
-                if (fresh('pb:${b.id}')) 'deleted_at': null,
-              },
-          ]);
-          landed([for (final b in buyIns) 'pb:${b.id}']);
-        }
-        final cashOuts = [for (final c in group.cashOuts) if (dirty('pc:${c.id}')) c];
-        if (cashOuts.isNotEmpty) {
-          await db.from('poker_cashouts').upsert([
-            for (final c in cashOuts)
-              {
-                'id': c.id,
-                'group_id': group.id,
-                'game_id': c.gameId,
-                'member_id': c.memberId,
-                'chips': c.chips,
-                'breakdown': c.breakdown,
-                'at': _stamp(c.at),
-                'logged_by': c.loggedBy,
-                // Counted again after a rebuy cleared it: back from the dead.
-                if (fresh('pc:${c.id}')) 'deleted_at': null,
-              },
-          ]);
-          landed([for (final c in cashOuts) 'pc:${c.id}']);
-        }
-      }
-
-      final expenses = [
-        for (final e in group.expenses)
-          if (dirty('e:${e.id}') && (poker || !e.isGameResult)) e,
-      ];
-      if (expenses.isNotEmpty) {
-        await db.from('expenses').upsert([
-          for (final e in expenses)
-            {
-              'id': e.id,
-              'group_id': group.id,
-              'description': e.description,
-              'amount': e.amount,
-              'payer_member_id': e.payerId,
-              'method': e.method.name,
-              // Still sent, and still NOT NULL on the server.
-              'repeats_monthly': e.isRecurring,
-              'spent_on': _day(e.date),
-              'created_by': me,
-              if (extended) 'recurring_id': e.recurringId,
-              if (extended) 'note': e.note,
-              if (receipts) 'receipt_path': e.receipt,
-              if (receipts) 'receipt_requested_by': e.receiptRequestedBy,
-              if (poker) 'game_id': e.gameId,
-              if (fresh('e:${e.id}')) 'deleted_at': null,
-            },
-        ]);
-        await _replaceShares('expense_shares', 'expense_id', {for (final e in expenses) e.id: e.shares});
-        landed([for (final e in expenses) 'e:${e.id}']);
       }
 
       // Only the settlements that changed. Re-sending all of them re-sent
@@ -860,7 +814,7 @@ class GroupsSync {
           if (dirty('s:${s.id}') && !waiting.contains(s.id)) s,
       ];
       if (settlements.isNotEmpty) {
-        await db.from('settlements').upsert([
+        await _upsertLiveRows('settlements', [
           for (final s in settlements)
             {
               'id': s.id,
@@ -880,7 +834,144 @@ class GroupsSync {
         landed([for (final s in settlements) 's:${s.id}']);
       }
 
+      // Schedules before the expenses that reference them, or the foreign key
+      // on `recurring_id` has nothing to point at.
+      final coupled = <String>{};
+      for (final r in group.recurring) {
+        if (!extended || !dirty('r:${r.id}')) continue;
+        final bills = group.expenses.where((e) => e.recurringId == r.id && fresh('e:${e.id}')).toList();
+        if (bills.isEmpty) continue;
+        await _client.rpc('post_recurring_occurrences', params: {
+          'schedule': scheduleRow(r), 'allocation': r.shares,
+          'bills': [for (final e in bills) {...expenseRow(e), 'shares': e.shares}],
+        });
+        coupled.add(r.id);
+        landed(['r:${r.id}', for (final e in bills) 'e:${e.id}']);
+        group.serverRev = null;
+      }
+      final schedules = [for (final r in group.recurring) if (!coupled.contains(r.id) && dirty('r:${r.id}')) r];
+      if (extended && schedules.isNotEmpty) {
+        await _upsertLiveRows('recurring_expenses', [for (final r in schedules) scheduleRow(r)]);
+        await _replaceShares('recurring_shares', 'recurring_id', {for (final r in schedules) r.id: r.shares});
+        landed([for (final r in schedules) 'r:${r.id}']);
+      }
+
+      // Games before the buy-ins, counts and result expenses that point at
+      // them. On a server without the poker tables they wait here, unsent.
+      final finishes = [
+        for (final g in group.games)
+          if (!g.live && (dirty('pg:${g.id}') || group.expensesFor(g.id).any((e) => dirty('e:${e.id}')))) g,
+      ];
+      if (poker) {
+        final games = [for (final g in group.games) if (g.live && dirty('pg:${g.id}')) g];
+        if (games.isNotEmpty) {
+          await _upsertLiveRows('poker_games', [
+            for (final g in games)
+              {
+                'id': g.id,
+                'group_id': group.id,
+                'name': g.name,
+                'started_at': _stamp(g.startedAt),
+                'ended_at': g.endedAt == null ? null : _stamp(g.endedAt!),
+                'buy_in': g.buyIn,
+                'chips_per_buy_in': g.chipsPerBuyIn,
+                'chip_set': [for (final c in g.chipSet) c.toJson()],
+                'gap_split': g.gapSplit,
+                'started_by': g.startedBy,
+                if (fresh('pg:${g.id}')) 'deleted_at': null,
+              },
+          ]);
+          landed([for (final g in games) 'pg:${g.id}']);
+        }
+        // A game started and finished offline needs a parent for its inputs.
+        // An existing finish wins even if our previous response was lost.
+        for (final g in finishes.where((g) => fresh('pg:${g.id}'))) {
+          await _client.from('poker_games').upsert({
+            'id': g.id, 'group_id': group.id, 'name': g.name, 'started_at': _stamp(g.startedAt),
+            'buy_in': g.buyIn, 'chips_per_buy_in': g.chipsPerBuyIn,
+            'chip_set': [for (final c in g.chipSet) c.toJson()], 'started_by': g.startedBy,
+          }, ignoreDuplicates: true);
+        }
+        final buyIns = [for (final b in group.buyIns) if (dirty('pb:${b.id}')) b];
+        if (buyIns.isNotEmpty) {
+          await _upsertLiveRows('poker_buyins', [
+            for (final b in buyIns)
+              {
+                'id': b.id,
+                'group_id': group.id,
+                'game_id': b.gameId,
+                'member_id': b.memberId,
+                'amount': b.amount,
+                'at': _stamp(b.at),
+                'logged_by': b.loggedBy,
+                if (fresh('pb:${b.id}')) 'deleted_at': null,
+              },
+          ]);
+          landed([for (final b in buyIns) 'pb:${b.id}']);
+        }
+        final cashOuts = [for (final c in group.cashOuts) if (dirty('pc:${c.id}')) c];
+        if (cashOuts.isNotEmpty) {
+          await _upsertLiveRows('poker_cashouts', [
+            for (final c in cashOuts)
+              {
+                'id': c.id,
+                'group_id': group.id,
+                'game_id': c.gameId,
+                'member_id': c.memberId,
+                'chips': c.chips,
+                'breakdown': c.breakdown,
+                'at': _stamp(c.at),
+                'logged_by': c.loggedBy,
+                // Counted again after a rebuy cleared it: back from the dead.
+                if (fresh('pc:${c.id}')) 'deleted_at': null,
+              },
+          ]);
+          landed([for (final c in cashOuts) 'pc:${c.id}']);
+        }
+      }
+
+      final expenses = [
+        for (final e in group.expenses)
+          if (dirty('e:${e.id}') && !e.isGameResult) e,
+      ];
+      if (expenses.isNotEmpty) {
+        await _upsertLiveRows('expenses', [for (final e in expenses) expenseRow(e)]);
+        await _replaceShares('expense_shares', 'expense_id', {for (final e in expenses) e.id: e.shares});
+        landed([for (final e in expenses) 'e:${e.id}']);
+      }
+
       await _applyTombstones(group, extended: extended, settlementExtras: settlementExtras, poker: poker);
+      for (final game in finishes) {
+        if (game.live || group.gameById(game.id) == null) continue;
+        final stakes = <String, int>{};
+        for (final b in group.buyInsFor(game.id)) {
+          stakes[b.memberId] = (stakes[b.memberId] ?? 0) + b.amount;
+        }
+        final results = group.expensesFor(game.id);
+        final outcome = await _client.rpc('finish_poker_game', params: {
+          'target': game.id,
+          'finished_at': _stamp(game.endedAt!),
+          'expected_stakes': stakes,
+          'expected_counts': {for (final c in group.cashOutsFor(game.id)) c.memberId: c.chips},
+          'split_gap': game.gapSplit != 0,
+          'result_ids': {for (final id in stakes.keys) id: stableId('${game.id}|result|$id')},
+        });
+        if (outcome == 'recount') {
+          // Another device changed the inputs. Keep the actual stakes, and
+          // return to counting instead of publishing a preview based on old data.
+          if (!game.live) {
+            group.expenses.removeWhere((e) => e.gameId == game.id);
+            game.endedAt = null;
+            game.gapSplit = 0;
+          }
+        } else if (outcome == 'published' || outcome == 'finished') {
+          landed(['pg:${game.id}', for (final e in results) 'e:${e.id}']);
+        } else {
+          throw StateError('Unrecognized poker finish response');
+        }
+        group.serverRev = null;
+        unawaited(pull());
+      }
       _store.markGroupSynced(group);
       if (!_store.hasPendingChanges) _store.setSyncTrouble(false);
       return true;
@@ -931,6 +1022,8 @@ class GroupsSync {
   /// its own — its partner's group deleted before it synced — waits by itself
   /// instead of holding up every other net-off with it. Halves the server
   /// already has are skipped there, so sending one again is harmless.
+  final _rejectedOffsets = <String, Set<String>>{};
+
   Future<Set<String>?> _recordOffsets() async {
     if (_offsetsByCall == false) return null;
     final byPerson = <String, List<Map<String, Object>>>{};
@@ -959,7 +1052,21 @@ class GroupsSync {
         if (balance[person] != 0) continue;
         // One call per person, never split: each call has to cancel out.
         if (rows.length > 500) continue;
-        await Backend.client.rpc('record_offsets', params: {'offsets': rows});
+        try {
+          await _client.rpc('record_offsets', params: {'offsets': rows});
+        } on PostgrestException catch (e) {
+          if (e.code != 'P4090') rethrow;
+          for (final row in rows) {
+            final group = _store.groupById(row['group_id']! as String);
+            if (group == null) continue;
+            final id = row['id']! as String;
+            // The whole operation was rejected. Drop its unsent predictions
+            // when the next snapshot can replace them with the real balance.
+            (_rejectedOffsets[group.id] ??= {}).add(id);
+            group.serverRev = null;
+          }
+          continue;
+        }
         _offsetsByCall = true;
         recorded.addAll(rows.map((r) => r['id']! as String));
       }
@@ -989,15 +1096,14 @@ class GroupsSync {
   /// expenses used to be dozens of "look again"s where two will do.
   Future<void> _replaceShares(String table, String parent, Map<String, Map<String, int>> byParent) async {
     if (byParent.isEmpty) return;
-    final db = Backend.client;
     final rows = [
       for (final MapEntry(key: id, value: shares) in byParent.entries)
         for (final share in shares.entries) {parent: id, 'member_id': share.key, 'amount': share.value},
     ];
-    if (rows.isNotEmpty) await db.from(table).upsert(rows);
+    if (rows.isNotEmpty) await _client.from(table).upsert(rows);
 
     for (final filter in staleShareFilters(parent, byParent)) {
-      await db.from(table).delete().or(filter);
+      await _client.from(table).delete().or(filter);
     }
   }
 
@@ -1060,7 +1166,6 @@ class GroupsSync {
     bool poker = false,
   }) async {
     if (group.tombstones.isEmpty) return;
-    final db = Backend.client;
     final done = <Tombstone>[];
 
     // One request per kind. If it fails, each row is tried on its own, as it
@@ -1093,17 +1198,17 @@ class GroupsSync {
     }
 
     Future<void> softDelete(String table, List<String> ids) =>
-        db.from(table).update({'deleted_at': _stamp(DateTime.now())}).inFilter('id', ids);
+        _client.from(table).update({'deleted_at': _stamp(DateTime.now())}).inFilter('id', ids);
 
+    if (poker) await each(TombstoneKind.pokerGame, (ids) => softDelete('poker_games', ids));
     await each(TombstoneKind.expense, (ids) => softDelete('expenses', ids));
     if (extended) await each(TombstoneKind.recurring, (ids) => softDelete('recurring_expenses', ids));
     if (settlementExtras) await each(TombstoneKind.settlement, (ids) => softDelete('settlements', ids));
     if (poker) {
       await each(TombstoneKind.pokerCashOut, (ids) => softDelete('poker_cashouts', ids));
       await each(TombstoneKind.pokerBuyIn, (ids) => softDelete('poker_buyins', ids));
-      await each(TombstoneKind.pokerGame, (ids) => softDelete('poker_games', ids));
     }
-    await each(TombstoneKind.member, (ids) => db.from('members').delete().inFilter('id', ids));
+    await each(TombstoneKind.member, (ids) => _client.from('members').delete().inFilter('id', ids));
 
     _store.clearTombstones(group, done);
   }
@@ -1131,7 +1236,7 @@ class GroupsSync {
     await _exclusive(() async {
       if (!_store.pendingGroupDeletes.contains(groupId)) return;
       try {
-        await Backend.client.from('groups').update({'deleted_at': _stamp(DateTime.now())}).eq('id', groupId);
+        await _client.from('groups').update({'deleted_at': _stamp(DateTime.now())}).eq('id', groupId);
         _store.clearGroupDelete(groupId);
       } on PostgrestException catch (e) {
         debugPrint('mull: deleteGroup refused ($e)');
@@ -1191,11 +1296,12 @@ class GroupsSync {
   /// The pull is awaited either way. It used to be skipped when the channel
   /// needed rebuilding, so a caller waiting on fresh data got none — and the
   /// schedules that add themselves ran against a copy that was out of date.
-  Future<void> resume() async {
-    if (!_live) return;
+  Future<bool> resume() async {
+    if (!_live) return !BackendConfig.isConfigured;
     if (_changes == null) listen();
     LiveChannel.instance.open();
     await pull();
+    return _lastPullSucceeded;
   }
 
   Future<void> stop() async {

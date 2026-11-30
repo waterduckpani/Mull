@@ -161,7 +161,8 @@ class _Live extends StatelessWidget {
                 }(),
           ],
         ),
-        Padding(
+        if (group.youAreAdmin || group.seated.any((m) => !players.contains(m.id)))
+          Padding(
           padding: const EdgeInsets.fromLTRB(Gutter.text, 8, Gutter.text, 0),
           child: Pressable(
             onTap: () => _addPlayer(context),
@@ -245,7 +246,7 @@ class _Live extends StatelessWidget {
                   },
                 ),
             const SizedBox(height: 8),
-            _NewName(
+            if (group.youAreAdmin) _NewName(
               onSubmitted: (typed) {
                 final seat = typed.trim().isEmpty ? null : store.addMember(group, typed.trim());
                 if (seat == null) return;
@@ -337,14 +338,14 @@ class _Finished extends StatelessWidget {
           ],
         ),
         if (payments.isNotEmpty) ...[
-          const Eyebrow('Who pays whom', size: 10.5, tracking: .18, padding: EdgeInsets.fromLTRB(Gutter.text, 32, Gutter.text, 6)),
+          const Eyebrow('Original game result', size: 10.5, tracking: .18, padding: EdgeInsets.fromLTRB(Gutter.text, 32, Gutter.text, 6)),
           for (final t in payments)
             Padding(
               padding: const EdgeInsets.fromLTRB(Gutter.text, 10, Gutter.text, 0),
               child: Text(paymentLine(store, group, t), style: ranade(15.5, color: c.ink)),
             ),
           Footnote(
-            'In the ledger now. Settle up from Overview.',
+            'These amounts are from the end of the game. Overview includes later payments.',
             padding: const EdgeInsets.fromLTRB(Gutter.text, 22, Gutter.text, 0),
           ),
         ],
@@ -354,12 +355,22 @@ class _Finished extends StatelessWidget {
 
   Future<void> _options(BuildContext context) {
     final store = context.readStore;
+    final players = store.playersIn(group, game).toSet();
+    final payments = group.settlements.where((s) => players.contains(s.fromId) && players.contains(s.toId) &&
+        !s.date.isBefore(game.startedAt)).toList();
     return showMullSheet<void>(
       context,
       fitContent: true,
       builder: (sheet) => _ActionSheet(
         title: game.name,
         children: [
+            if (payments.isNotEmpty) ...[
+              const Text('Changing this result removes its debts. These payments stay in the ledger '
+                  'and can leave money owed in the other direction.'),
+              for (final row in payments)
+                Text('${group.memberById(row.fromId)?.name ?? 'Player'} → '
+                    '${group.memberById(row.toId)?.name ?? 'Player'} · ${inr(row.amount)} · ${row.status.name}'),
+            ],
             SheetAction(
               'Reopen',
               detail: 'Back to counting',

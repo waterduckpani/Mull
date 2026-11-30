@@ -40,6 +40,7 @@ class LiveChannel {
   final ValueNotifier<bool> connected = ValueNotifier(false);
 
   RealtimeChannel? _channel;
+  String? _owner;
   StreamSubscription<AuthState>? _auth;
   Timer? _reconnect;
   int _retries = 0;
@@ -60,20 +61,26 @@ class LiveChannel {
   /// Joins, if not already joined. Safe to call on every resume.
   void open() {
     final me = Backend.user?.id;
-    if (!Backend.isAvailable || me == null || _channel != null) return;
+    if (!Backend.isAvailable || me == null) return;
+    if (_channel != null && _owner == me) return;
+    if (_channel != null) unawaited(_close());
+    _owner = me;
     final channel = Backend.client.channel('user:$me', opts: const RealtimeChannelConfig(private: true));
     _channel = channel;
     channel
       ..onBroadcast(
         event: 'group_changed',
         callback: (message) {
+          if (!identical(_channel, channel) || me != Backend.user?.id) return;
           final id = _payload(message)['group_id'];
           if (id is String) _groupChanged.add(id);
         },
       )
       ..onBroadcast(
         event: 'notice',
-        callback: (message) => _notices.add(_payload(message)),
+        callback: (message) {
+          if (identical(_channel, channel) && me == Backend.user?.id) _notices.add(_payload(message));
+        },
       )
       ..subscribe((status, error) {
         // Only the current channel speaks for the connection. A replaced one

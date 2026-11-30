@@ -48,10 +48,12 @@ void main() {
         description: 'Dinner', amount: 900, payerId: dinner.members[1].id,
         shares: {dinner.you!.id: 450, dinner.members[1].id: 450});
     final goa = store.addGroup('Goa', ['Ananya']);
+    goa.members[1].userId = 'ananya';
     store.addExpense(goa,
         description: 'Villa', amount: 1000, payerId: goa.members[1].id,
         shares: {goa.you!.id: 500, goa.members[1].id: 500});
     final flat = store.addGroup('Flat', ['Ananya']);
+    flat.members[1].userId = 'ananya';
     store.addExpense(flat,
         description: 'Rent', amount: 1000, payerId: flat.you!.id,
         shares: {flat.you!.id: 500, flat.members[1].id: 500});

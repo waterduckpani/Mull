@@ -88,12 +88,18 @@ const extra = process.argv.slice(2);
 // --- net-off, the new way
 { const db = await world(extra);
   const O1 = '40000000-0000-0000-0000-0000000000f1', O2 = '40000000-0000-0000-0000-0000000000f2';
+  await as(db, U.A, upsert('expenses', [expense(E1, G1, SEAT.A1, 500, U.A), expense(E2, G2, SEAT.V2, 500, U.A)]) +
+    upsert('expense_shares', [{expense_id: E1, member_id: SEAT.V1, amount: 500},
+      {expense_id: E2, member_id: SEAT.A2, amount: 500}], ['expense_id', 'member_id']));
   const offs = JSON.stringify([
     { id: O1, group_id: G1, from_member_id: SEAT.V1, to_member_id: SEAT.A1, amount: 500, claimed_at: '2026-09-27T10:00:00Z' },
     { id: O2, group_id: G2, from_member_id: SEAT.A2, to_member_id: SEAT.V2, amount: 500, claimed_at: '2026-09-27T10:00:00Z' }]);
   await expect('a balanced net-off goes through record_offsets', () => as(db, U.A, `select public.record_offsets('${offs}'::jsonb)`), ok);
   await expect('...both halves are confirmed offsets', () => q(db, `select count(*)::int n from public.settlements where is_offset and status = 'confirmed'`), [{ n: 2 }]);
   await expect('sending the same pair again is harmless', () => as(db, U.A, `select public.record_offsets('${offs}'::jsonb)`), ok);
+  const stale = JSON.parse(offs).map((row, i) => ({...row, id: `40000000-0000-0000-0000-0000000000d${i}`}));
+  await expect('a second device cannot offset the same debts with fresh IDs', () => as(db, U.A,
+    `select public.record_offsets('${JSON.stringify(stale)}'::jsonb)`), refused);
   await expect('...and writes nothing new', () => q(db, `select count(*)::int n from public.settlements`), [{ n: 2 }]);
   await expect('the group push then re-sends both rows without trouble', () => as(db, U.A,
     upsert('settlements', [settlement(O1, G1, SEAT.V1, SEAT.A1, 500, U.A, { status: 'confirmed', is_offset: true, confirmed_at: '2026-09-27T10:00:00Z' })]) +

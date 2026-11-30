@@ -174,6 +174,7 @@ class _YouTabPageState extends State<YouTabPage> {
   /// account — so a rename snapped back within twenty seconds and nobody else
   /// ever saw it.
   Timer? _saveName;
+  final _owner = Backend.user?.id;
 
   /// Focus on the name field, so leaving it empty can put the name back.
   final _nameFocus = FocusNode();
@@ -203,7 +204,9 @@ class _YouTabPageState extends State<YouTabPage> {
     }
     if (_nameEmpty) setState(() => _nameEmpty = false);
     context.readStore.updateProfile((p) => p.name = name);
-    _saveName = Timer(const Duration(milliseconds: 700), () => AuthService.saveProfile(name: name));
+    _saveName = Timer(const Duration(milliseconds: 700), () {
+      if (_owner == Backend.user?.id) unawaited(AuthService.saveProfile(name: name));
+    });
   }
 
   @override
@@ -213,7 +216,7 @@ class _YouTabPageState extends State<YouTabPage> {
     if (_saveName?.isActive ?? false) {
       _saveName!.cancel();
       final name = _name.text.trim();
-      if (name.isNotEmpty) unawaited(AuthService.saveProfile(name: name));
+      if (name.isNotEmpty && _owner == Backend.user?.id) unawaited(AuthService.saveProfile(name: name));
     }
     _name.dispose();
     super.dispose();
@@ -269,8 +272,12 @@ class _YouTabPageState extends State<YouTabPage> {
     Future.delayed(const Duration(milliseconds: 600), controller.dispose);
     if (saved == null || !mounted) return;
     final value = saved.trim();
-    store.updateProfile((p) => p.upiId = value.isEmpty ? null : value);
-    await AuthService.saveProfile(upiId: value);
+    final account = Backend.user?.id;
+    if (account != null && !await AuthService.saveProfile(upiId: value)) {
+      if (mounted) Toast.show(context, "Couldn't save the UPI ID. Please try again.");
+      return;
+    }
+    if (account == Backend.user?.id) store.updateProfile((p) => p.upiId = value.isEmpty ? null : value);
   }
 
   @override
@@ -403,19 +410,29 @@ class _NudgesCard extends StatefulWidget {
 class _NudgesCardState extends State<_NudgesCard> {
   /// On until the server says otherwise: that is the default it holds too.
   bool _on = true;
+  bool _saving = false;
+  bool _edited = false;
 
   @override
   void initState() {
     super.initState();
     AuthService.fetchNudges().then((on) {
-      if (on != null && mounted) setState(() => _on = on);
+      if (on != null && mounted && !_edited) setState(() => _on = on);
     });
   }
 
   Future<void> _set(bool on) async {
     HapticFeedback.selectionClick();
-    setState(() => _on = on);
-    if (await AuthService.saveNudges(on)) return;
+    if (_saving) return;
+    _edited = true;
+    setState(() {
+      _saving = true;
+      _on = on;
+    });
+    final saved = await AuthService.saveNudges(on);
+    if (!mounted) return;
+    setState(() => _saving = false);
+    if (saved) return;
     if (!mounted) return;
     setState(() => _on = !on);
     Toast.show(context, "Couldn't save that. Check your connection and try again.");

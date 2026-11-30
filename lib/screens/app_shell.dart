@@ -124,8 +124,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (store == null || _addingDue) return;
     _addingDue = true;
     try {
-      await store.pullNow().timeout(const Duration(seconds: 8), onTimeout: () {});
-      if (!mounted) return;
+      final current = await store.pullNow().timeout(const Duration(seconds: 8), onTimeout: () => false);
+      if (!mounted || !current) return;
       final made = store.runAutoRecurring();
       if (made.isEmpty || !mounted) return;
       final total = made.fold(0, (s, m) => s + m.$2.amount);

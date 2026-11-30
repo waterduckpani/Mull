@@ -477,6 +477,11 @@ class _InviteSheetState extends State<_InviteSheet> {
     if (!mounted) return;
     if (result.error != null) {
       HapticFeedback.heavyImpact();
+      if (seat != null) {
+        _seat = null;
+        await _load();
+        if (!mounted) return;
+      }
       setState(() {
         _busy = false;
         _error = result.error;

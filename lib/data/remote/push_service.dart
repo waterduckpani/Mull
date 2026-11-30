@@ -70,8 +70,10 @@ class PushService {
         await _invoke<bool>('request');
       case 'authorized' || 'provisional' || 'ephemeral':
         await _invoke<void>('register');
+      case 'denied':
+        await forget();
       default:
-        // Denied, or 'unavailable' on an Android build without Firebase.
+        // Unavailable on an Android build without Firebase.
         // Settings is where a denial is changed, and asking again from here
         // does nothing on iOS.
         break;
@@ -101,7 +103,13 @@ class PushService {
   static Future<void> _sendToServer() async {
     final token = _token;
     if (token == null || !Backend.isSignedIn) return;
+    final owner = Backend.user?.id;
     try {
+      if (await _invoke<String>('status') == 'denied') {
+        if (owner == Backend.user?.id) await forget();
+        return;
+      }
+      if (owner != Backend.user?.id) return;
       await Backend.client.rpc(
         'register_push_token',
         params: {'device_token': token, 'apns_env': _environment},

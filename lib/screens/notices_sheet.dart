@@ -47,7 +47,7 @@ Future<void> showNoticesSheet(BuildContext context, {NavigatorState? into}) asyn
   // A notice can arrive before the group it is about has synced to this
   // phone, and the tap used to do nothing at all. Ask the server first.
   if (store.groupById(groupId) == null) {
-    await store.pullNow().timeout(const Duration(seconds: 6), onTimeout: () {});
+    await store.pullNow().timeout(const Duration(seconds: 6), onTimeout: () => false);
     if (!context.mounted) return;
     if (store.groupById(groupId) == null) {
       Toast.show(context, "That group isn't on this phone. You may have left it.");

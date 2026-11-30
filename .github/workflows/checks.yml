@@ -1,0 +1,33 @@
+name: App checks
+on: [pull_request, push]
+permissions:
+  contents: read
+jobs:
+  flutter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.0'
+          cache: true
+      - run: sh tool/fetch-fonts.sh
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+  database:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: supabase/tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - name: Run database regression suites
+        run: |
+          for suite in flows invites poker links admins nudges link_requests ledger_snapshot poker_finish recurring_commit; do
+            node "$suite.mjs"
+          done

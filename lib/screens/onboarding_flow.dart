@@ -43,7 +43,9 @@ const _counted = [_Step.name, _Step.upi, _Step.email, _Step.code];
 const _resendCooldown = Duration(seconds: 60);
 
 class OnboardingFlow extends StatefulWidget {
-  const OnboardingFlow({super.key});
+  const OnboardingFlow({super.key, this.verifiedDraft = false});
+
+  final bool verifiedDraft;
 
   @override
   State<OnboardingFlow> createState() => _OnboardingFlowState();
@@ -110,7 +112,8 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
   /// between the code and the end of setup picks up at their name instead of
   /// being sent round the email and a fresh code again.
   late final _Step _first = switch (null) {
-    _ when !_localOnly && Backend.isSignedIn => _Step.name,
+    _ when _signedIn && widget.verifiedDraft => _Step.ready,
+    _ when _signedIn => _Step.name,
     _ when _returning => _localOnly ? _Step.name : _Step.email,
     _ => _Step.welcome,
   };
@@ -206,6 +209,11 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
   }
 
   Future<void> _verify() async {
+    if (_signedIn) {
+      setState(() => _busy = true);
+      await _readVerifiedProfile();
+      return;
+    }
     _lastTried = _code.text.replaceAll(RegExp(r'\D'), '');
     setState(() {
       _busy = true;
@@ -232,9 +240,21 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
     // brand new account after a deletion all arrive here, and only the
     // profile row tells them apart. Stay busy across the round trip: a button
     // that flicks back to "Continue" and then vanishes reads as a glitch.
+    await _readVerifiedProfile();
+  }
+
+  Future<void> _readVerifiedProfile() async {
+    final user = Backend.user?.id;
     final account = await AuthService.fetchProfile();
-    if (!mounted) return;
-    if (account != null && account.name.trim().isNotEmpty) {
+    if (!mounted || Backend.user?.id != user) return;
+    if (account == null) {
+      setState(() {
+        _busy = false;
+        _error = "You're signed in. Check your connection and tap Continue to load your profile.";
+      });
+      return;
+    }
+    if (account.name.trim().isNotEmpty) {
       // An account they already had. Its name stands; what was typed on the
       // way here only fills a UPI ID the account never had.
       final typedUpi = _upi.text.trim();
@@ -270,7 +290,7 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
       p.name = name;
       if (upi.isNotEmpty) p.upiId = upi;
     });
-    unawaited(AuthService.saveProfile(name: name, upiId: upi));
+    unawaited(AuthService.saveProfile(name: name, upiId: upi.isEmpty ? null : upi));
     HapticFeedback.heavyImpact();
     _goTo(_Step.ready);
   }

@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../poker/game_screen.dart' show leaveIfGone;
+
 import '../../data/store.dart';
 import '../../ui/page.dart';
 import '../../ui/sheet.dart';
@@ -59,7 +61,7 @@ class _GroupScreenState extends State<GroupScreen> {
     final store = context.store;
     final c = context.c;
     final group = store.groupById(widget.groupId);
-    if (group == null) return const SizedBox.shrink();
+    if (group == null) return leaveIfGone(context);
 
     final barBottom = ShellMetrics.ctaBottom(context);
     // Android's Back goes to Overview before it leaves, the way a tabbed app
