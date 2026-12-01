@@ -11,6 +11,8 @@ import '../../ui/tokens.dart';
 import '../../ui/widgets.dart';
 import '../groups/group_bar.dart';
 import '../groups/group_screen.dart';
+import '../poker/live_game_card.dart' show openGame;
+import '../poker/start_game_sheet.dart' show showStartGame;
 import '../groups/group_sheets.dart';
 import '../groups/icon_picker.dart';
 
@@ -573,7 +575,20 @@ Future<void> showLedgerActions(BuildContext context, Group group) {
             const SizedBox(height: 16),
             CardRows(
               children: [
-                SheetAction('Add an expense', onTap: () => run(() => showAddExpense(context, group))),
+                // A poker group's ledger is written by its games, never by hand.
+                if (group.isPoker)
+                  switch (group.games.where((g) => g.live).firstOrNull) {
+                    final live? => SheetAction('Open the table', onTap: () => run(() => openGame(context, group, live))),
+                    null => SheetAction(
+                      'Start a game',
+                      onTap: () => run(() async {
+                        final game = await showStartGame(context, group);
+                        if (game != null && context.mounted) await openGame(context, group, game);
+                      }),
+                    ),
+                  }
+                else
+                  SheetAction('Add an expense', onTap: () => run(() => showAddExpense(context, group))),
                 // The thing people most often came here to do, and the one
                 // action this menu did not offer. Settling was four screens
                 // deep with no shortcut to it anywhere.

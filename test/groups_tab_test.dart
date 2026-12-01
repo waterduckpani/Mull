@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mull/data/models.dart';
 import 'package:mull/data/store.dart';
 import 'package:mull/screens/groups/create_group_flow.dart';
 import 'package:mull/screens/groups/group_bar.dart';
@@ -122,5 +123,14 @@ void main() {
     await openGroupsTab(t, MullStore.memory()..loadSample());
     expect(onTab(find.text('Add expense')), findsNothing);
     expect(onTab(find.text('Start another group')), findsNothing);
+  });
+  groupsTest('a poker group is not offered an expense; its game is the thing to start', (t) async {
+    final store = MullStore.memory()..completeOnboarding(name: 'Bharat');
+    store.addGroup('Poker', ['Rohan', 'Kabir'], poker: PokerSettings());
+    await openGroupsTab(t, store);
+    await t.longPress(onTab(find.text('Poker')));
+    await t.pumpAndSettle();
+    expect(find.text('Add an expense'), findsNothing);
+    expect(find.text('Start a game'), findsOneWidget);
   });
 }

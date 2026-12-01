@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mull/data/models.dart';
 import 'package:mull/data/remote/friends_service.dart';
 import 'package:mull/data/store.dart';
 import 'package:mull/screens/home/home_shell.dart';
@@ -136,5 +137,17 @@ void main() {
     await t.tap(onTab(find.text('Dev')));
     await t.pumpAndSettle();
     expect(find.text('ACROSS'), findsOneWidget);
+  });
+  peopleTest('paying someone on Mull with no UPI ID says so, instead of a bare Mark as settled', (t) async {
+    final store = MullStore.memory()..completeOnboarding(name: 'Bharat');
+    final flat = store.addGroup('Flat', [], friends: [Member(name: 'Dev Rao', userId: 'ud')]);
+    final me = flat.you!.id;
+    final dev = flat.members.last.id;
+    store.addExpense(flat, description: 'Wifi', amount: 800, payerId: dev, shares: {me: 400, dev: 400});
+    await openPeopleTab(t, store);
+    await t.tap(onTab(find.text('Pay')));
+    await t.pumpAndSettle();
+    expect(find.textContaining("Dev hasn't added a UPI ID"), findsOneWidget);
+    expect(find.text('Mark as settled'), findsOneWidget);
   });
 }

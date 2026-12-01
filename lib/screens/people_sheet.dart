@@ -476,6 +476,18 @@ class _SettleAcrossSheetState extends State<_SettleAcrossSheet> {
                 style: ranade(12.5, height: 1.5, color: c.ink3),
               ),
 
+              // No handle to pay to: say why there is no Pay button, rather
+              // than leaving a bare "Mark as settled" to be guessed at.
+              if (!theyOwe && upi == null && _max > 0) ...[
+                const SizedBox(height: 22),
+                Text(
+                  standing.member.isLinked
+                      ? "$name hasn't added a UPI ID to their account yet. Settle in person, or ask them to add "
+                          'it under You, then mark it here.'
+                      : "No UPI ID on $name's seat yet. Settle in person, then mark it here.",
+                  style: MullType.caption(c.ink3),
+                ),
+              ],
               if (standing.groups.length > 1) ...[
                 const SizedBox(height: 22),
                 Text(

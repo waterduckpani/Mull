@@ -22,8 +22,16 @@ abstract final class Gutter {
 
 abstract final class ShellMetrics {
   /// Distance from the screen bottom to the pinned call-to-action.
-  static double ctaBottom(BuildContext context) =>
-      MediaQuery.paddingOf(context).bottom > 0 ? 30 : 22;
+  ///
+  /// An iPhone's home indicator (34pt) and Android's gesture strip are thin
+  /// and drawn over content, so the button sits 30 up and looks right. A
+  /// three-button navigation bar is 48dp of opaque bar, and anything 30 up
+  /// was half under it: that one is cleared by its own height.
+  static double ctaBottom(BuildContext context) {
+    final bottom = MediaQuery.paddingOf(context).bottom;
+    if (bottom > 36) return bottom + 12;
+    return bottom > 0 ? 30 : 22;
+  }
 }
 
 /// Standard page: a flat background with one glow, a top bar, scrolling

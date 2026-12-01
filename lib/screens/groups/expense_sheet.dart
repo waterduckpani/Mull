@@ -469,7 +469,8 @@ class _ReceiptViewer extends StatelessWidget {
 /// people do most. With one ledger there is nothing to ask.
 Future<void> showQuickAdd(BuildContext context) async {
   final store = context.readStore;
-  final ledgers = [...store.namedGroups, ...store.directLedgers];
+  // Not poker groups: their ledger is written by their games.
+  final ledgers = [...store.namedGroups.where((g) => !g.isPoker), ...store.directLedgers];
   if (ledgers.isEmpty) return;
   final group = ledgers.length == 1
       ? ledgers.single

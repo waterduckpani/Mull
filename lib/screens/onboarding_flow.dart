@@ -620,7 +620,7 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
                       Gutter.card,
                       8,
                       Gutter.card,
-                      keyboard > 0 ? keyboard + 12 : 30,
+                      keyboard > 0 ? keyboard + 12 : ShellMetrics.ctaBottom(context),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
